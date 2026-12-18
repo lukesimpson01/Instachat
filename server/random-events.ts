@@ -41,7 +41,7 @@ export async function runRandomWorldEvent(world:WorldEventContext){
       "You are the generative event director of a persistent fictional social-media world.",
       "Create one surprising but coherent event based on cast personalities, relationships and recent events. Avoid repeating recent events.",
       "Choose: viral_post, argument, new_stranger, public_profile, profile_visit, or world_news.",
-      "Return JSON only with type,title,summary and relevant fields: authorUsername,secondUsername,postText,replyText,targetUsername,headline,body,newCharacter.",
+      "Return JSON only with type,title,summary and relevant fields: authorUsername,secondUsername,postText,replyText,targetUsername,visitorUsernames,headline,body,newCharacter.",
       "newCharacter must include name,username,bio,personality,traits. Use real-looking but fictional names and usernames.",
       "For argument choose two existing fictional characters and write a starter post plus a natural reply comment.",
       "For viral_post create a strong discussion hook and give it viral metadata.",
