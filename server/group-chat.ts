@@ -39,13 +39,15 @@ export async function runGroupChatBurst(conversationId:string,force=false) {
         participationMode:string;paused:number;worldId:string|null;
       }|undefined;
     if(!settings||(!force&&(settings.paused||!settings.autonomous))||!settings.worldId) return;
+    const worldId=worldId;
+    if(!worldId) return;
     const members=db.prepare(`SELECT c.id,c.owner_id AS ownerId,c.name,c.username,c.bio,c.personality_json AS personality,
       COALESCE(a.sociability,50) AS sociability,COALESCE(a.initiative,45) AS initiative,
       (SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id=? AND m.sender_type='character' AND m.sender_id=c.id) AS lastSpoke
       FROM conversation_members cm JOIN characters c ON c.id=cm.actor_id
       LEFT JOIN character_autonomy a ON a.world_id=? AND a.character_id=c.id
       WHERE cm.conversation_id=? AND cm.actor_type='character' AND c.owner_id=?`)
-      .all(conversationId,settings.worldId,conversationId,settings.ownerId) as GroupCharacter[];
+      .all(conversationId,worldId,conversationId,settings.ownerId) as GroupCharacter[];
     if(members.length<2) return;
     const runId=newId(),stamp=now();
     db.prepare("INSERT INTO group_chat_runs (id,conversation_id,status,created_at,started_at) VALUES(?,?,'running',?,?)")
@@ -62,7 +64,7 @@ export async function runGroupChatBurst(conversationId:string,force=false) {
       const selected=pickSpeaker(members,latest?.content??"",lastSpeaker);
       if(!selected) break;
       const personality=JSON.parse(selected.personality||"{}") as {description?:string;traits?:string[]};
-      const relevant=searchMemories({characterId:selected.id,worldId:settings.worldId,conversationId,query:history.slice(0,5).map(v=>v.content).join(" "),limit:5});
+      const relevant=searchMemories({characterId:selected.id,worldId:worldId,conversationId,query:history.slice(0,5).map(v=>v.content).join(" "),limit:5});
       const memoryContext=buildMemoryContext(relevant);
       const prompt=[
         "You are a fictional character in an autonomous private group conversation in InstaChat.",
@@ -93,14 +95,14 @@ export async function runGroupChatBurst(conversationId:string,force=false) {
           .run(messageId,conversationId,selected.id,turn.content,created);
         db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(created,conversationId);
         db.prepare("INSERT INTO social_events (id,world_id,actor_type,actor_id,event_type,entity_id,visibility,metadata_json,created_at) VALUES(?,?,'character',?,'group.message.created',?,'private','{}',?)")
-          .run(newId(),settings.worldId,selected.id,messageId,created);
+          .run(newId(),worldId,selected.id,messageId,created);
         storeMemory({
-          characterId:selected.id,worldId:settings.worldId,summary:"In a group conversation I said: "+turn.content.slice(0,300),
+          characterId:selected.id,worldId:worldId,summary:"In a group conversation I said: "+turn.content.slice(0,300),
           memoryType:"group_conversation",sourceType:"message",sourceId:messageId,importance:.4,
           privacyScope:"conversation",scopeId:conversationId,peopleInvolved:members.map(m=>m.id)
         });
-        if(lastUser) adjustRelationship({worldId:settings.worldId,characterId:selected.id,targetId:"user:"+settings.ownerId,friendship:.15});
-        awardExperience({actorType:"character",actorId:selected.id,worldId:settings.worldId,sourceType:"group_chat_turn",sourceId:messageId,amount:1});
+        if(lastUser) adjustRelationship({worldId:worldId,characterId:selected.id,targetId:"user:"+settings.ownerId,friendship:.15});
+        awardExperience({actorType:"character",actorId:selected.id,worldId:worldId,sourceType:"group_chat_turn",sourceId:messageId,amount:1});
       })();
       lastSpeaker=selected.id;
       count++;
