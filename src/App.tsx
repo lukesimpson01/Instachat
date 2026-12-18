@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FormEvent, CSSProperties, ReactNode, ChangeEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  Camera, House, Search, Compass, Globe2, MessagesSquare, Bell, Plus,
-  UserRound, Menu, Heart, MessageCircle, Repeat2, Send, Bookmark,
+  Camera, Search, Globe2, MessagesSquare, Bell, Plus,
+  UserRound, Heart, MessageCircle, Repeat2, Send, Bookmark,
   X, ArrowLeft, ArrowRight, Sparkles, ImagePlus, Image, Eye, BarChart3,
   Clock3, Pause, Play, RefreshCw, Check, Circle, Settings as SettingsIcon,
   Users, MessageSquareText, ShieldCheck, KeyRound, LogOut, PlusCircle,
@@ -80,7 +80,7 @@ export default function App() {
   const [activeWorldId, setActiveWorldId] = useState<string | null>(null);
   const [activeWorldCast, setActiveWorldCast] = useState<Array<{id:string;name:string;username?:string;avatarUrl?:string|null}>>([]);
   const [worldTransition, setWorldTransition] = useState<WorldTransitionState | null>(null);
-  const [notificationCount, setNotificationCount] = useState(0);
+  const [, setNotificationCount] = useState(0);
   const [toast, setToast] = useState("");
   const [pageError, setPageError] = useState("");
   const [showCreateWorld, setShowCreateWorld] = useState(false);
@@ -90,7 +90,7 @@ export default function App() {
   const [showProfileEditor, setShowProfileEditor] = useState(false);
   const [storyIndex, setStoryIndex] = useState<number | null>(null);
   const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
-  const [showMore, setShowMore] = useState(false);
+  const [, setShowMore] = useState(false);
   const [search, setSearch] = useState("");
   const [searchResults, setSearchResults] = useState<Record<string, unknown[]>>({});
   const [feedTab, setFeedTab] = useState("For You");
@@ -110,10 +110,6 @@ export default function App() {
   const [postAnalytics,setPostAnalytics]=useState<{postId:string;tab:"likes"|"views"}|null>(null);
   const [storyAnalyticsId,setStoryAnalyticsId]=useState<string|null>(null);
   const [showProfileInsights,setShowProfileInsights]=useState(false);
-  const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const longTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const longPressed = useRef(false);
-
   const notify = useCallback((message: string) => {
     setToast(message);
     window.setTimeout(() => setToast(""), 3200);
@@ -672,26 +668,6 @@ export default function App() {
     } catch (err) { notify(err instanceof Error ? err.message : "Could not update world clock."); }
   }
 
-  function profilePressStart() {
-    longPressed.current = false;
-    if (longTimer.current) clearTimeout(longTimer.current);
-    longTimer.current = setTimeout(() => {
-      longPressed.current = true; setShowAccountSwitcher(true);
-    }, 600);
-  }
-  function profilePressEnd() {
-    if (longTimer.current) clearTimeout(longTimer.current);
-  }
-  function profileClick() {
-    if (longPressed.current) { longPressed.current = false; return; }
-    if (clickTimer.current) clearTimeout(clickTimer.current);
-    clickTimer.current = setTimeout(() => { setPage("profile"); clickTimer.current = null; }, 430);
-  }
-  function profileDoubleClick() {
-    if (clickTimer.current) clearTimeout(clickTimer.current);
-    if (longTimer.current) clearTimeout(longTimer.current);
-    setShowAccountSwitcher(true);
-  }
 
   if (!user) return <div className="root-shell">
     {splashVisible ? <AnimatePresence>
@@ -1546,26 +1522,6 @@ function SettingsPage({ providers, catalog, usage, onSaved, onDeleted }: {
       </section>
     </div>
   </div>;
-}
-
-function ContextColumn({ user, worlds, characters, activeWorldId, onSwitch, onWorlds, onCharacters }: {
-  user: User; worlds: World[]; characters: Character[]; activeWorldId: string | null;
-  onSwitch: () => void; onWorlds: () => void; onCharacters: () => void;
-}) {
-  const currentWorld = worlds.find(world => world.id === activeWorldId);
-  return <aside className="right-context">
-    <div className="account-overview"><Avatar src={user.avatar_url} name={user.display_name} size="lg" /><div className="account-copy"><strong>{user.username}</strong><span>{user.display_name}</span></div><button className="link-button" onClick={onSwitch}>Switch</button></div>
-    <div className="right-section"><div className="right-section-head"><strong>Your worlds</strong><button className="link-button" onClick={onWorlds}>See all</button></div>
-      {worlds.slice(0, 3).map(world => <div className="mini-row" key={world.id}><span className="mini-world-icon"><Globe2 size={15} /></span><div><strong>{world.name}</strong><span>{world.characterCount} characters</span></div></div>)}
-      {worlds.length === 0 && <p className="muted small">Your worlds will appear here.</p>}
-    </div>
-    {currentWorld && <div className="right-section"><div className="right-section-head"><strong>World clock</strong><Clock3 size={15} /></div><div className="mini-row"><span className="mini-world-icon"><Clock3 size={15} /></span><div><strong>Day {currentWorld.dayNumber} · {currentWorld.currentTime}</strong><span>{currentWorld.currentDate}</span></div></div></div>}
-    <div className="right-section"><div className="right-section-head"><strong>Character library</strong><button className="link-button" onClick={onCharacters}>See all</button></div>
-      {characters.slice(0, 4).map(character => <div className="mini-row" key={character.id}><Avatar src={character.avatarUrl} name={character.name} size="sm" /><div><strong>{character.name}</strong><span>@{character.username}</span></div></div>)}
-      {characters.length === 0 && <p className="muted small">Characters you create or generate will appear here.</p>}
-    </div>
-    <p className="footer-legal">About · Help · Privacy · Terms<br />© 2026 InstaChat</p>
-  </aside>;
 }
 
 type SharePostModalProps = {
