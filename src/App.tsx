@@ -84,6 +84,9 @@ export default function App() {
   const [searchResults, setSearchResults] = useState<Record<string, unknown[]>>({});
   const [feedTab, setFeedTab] = useState("For You");
   const [composer, setComposer] = useState("");
+  const [composerImageMode,setComposerImageMode]=useState<"none"|"upload"|"prompt">("none");
+  const [composerImageFile,setComposerImageFile]=useState<File|null>(null);
+  const [composerImagePrompt,setComposerImagePrompt]=useState("");
   const [storyText, setStoryText] = useState("");
   const [commenting, setCommenting] = useState<string | null>(null);
   const [commentDraft, setCommentDraft] = useState("");
@@ -292,10 +295,18 @@ export default function App() {
 
   async function publishPost(event: FormEvent) {
     event.preventDefault();
-    if (!composer.trim()) return;
+    if (!composer.trim()&&!composerImageFile&&!composerImagePrompt.trim()) return;
     try {
-      await post("/posts", { content: composer.trim(), worldId: activeWorldId });
-      setComposer(""); await loadSocial(); notify("Post shared.");
+      const created=await post<{id:string}>("/posts",{
+        content:composer.trim(),worldId:activeWorldId,mediaKind:composerImageMode,
+        imagePrompt:composerImageMode==="prompt"?composerImagePrompt.trim():undefined
+      });
+      if(composerImageMode==="upload"&&composerImageFile){
+        const dataBase64=await readImageAsDataUrl(composerImageFile);
+        await post("/assets/upload",{mimeType:composerImageFile.type,dataBase64,targetType:"post",targetId:created.id,attribution:"User-uploaded post image"});
+      }
+      setComposer("");setComposerImageMode("none");setComposerImageFile(null);setComposerImagePrompt("");
+      await loadSocial();notify("Post shared.");
     } catch (err) { notify(err instanceof Error ? err.message : "Could not publish post."); }
   }
 
@@ -659,7 +670,8 @@ export default function App() {
         setCommentDraft={setCommentDraft} submitComment={submitComment} setStoryIndex={setStoryIndex}
         setShowStoryForm={setShowStoryForm} activeWorld={worlds.find(w => w.id === activeWorldId) ?? null} worlds={worlds}
         setActiveWorldId={setActiveWorldId} updateClock={updateWorldClock} job={job} jobWorld={jobWorld}
-        onCreateWorld={()=>setShowCreateWorld(true)} onViewWorlds={()=>setPage("worlds")} onEnterWorld={enterWorld} onExitWorld={exitWorld} onResumeWorld={loadJob} onPostAnalytics={openPostAnalytics} />}
+        onCreateWorld={()=>setShowCreateWorld(true)} onViewWorlds={()=>setPage("worlds")} onEnterWorld={enterWorld} onExitWorld={exitWorld} onResumeWorld={loadJob} onPostAnalytics={openPostAnalytics}
+        composerImageMode={composerImageMode} setComposerImageMode={setComposerImageMode} composerImageFile={composerImageFile} setComposerImageFile={setComposerImageFile} composerImagePrompt={composerImagePrompt} setComposerImagePrompt={setComposerImagePrompt} />}
       {page === "worlds" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={world=>void enterWorld(world)} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld}
         onRetry={async () => {
           if (!job) return;
@@ -699,8 +711,9 @@ export default function App() {
     {showPostForm && <Modal title="Create post" onClose={() => setShowPostForm(false)}>
       <form className="stack-form" onSubmit={event=>{void publishPost(event);setShowPostForm(false);}}>
         <div className="create-post-author"><Avatar src={user.avatar_url} name={user.display_name}/><div><strong>{user.display_name}</strong><small>@{user.username} · {activeWorldId?worldDetail?.name??"Current world":"Personal feed"}</small></div></div>
-        <label><textarea value={composer} onChange={event=>setComposer(event.target.value)} rows={5} maxLength={400} placeholder="What's happening?" required autoFocus/></label>
-        <div className="create-post-footer"><span>{composer.length}/400</span><button className="primary-button" disabled={!composer.trim()}>Share</button></div>
+        <label><textarea value={composer} onChange={event=>setComposer(event.target.value)} rows={5} maxLength={400} placeholder="What's happening?" autoFocus/></label>
+        <ComposerMediaControls mode={composerImageMode} setMode={setComposerImageMode} file={composerImageFile} setFile={setComposerImageFile} prompt={composerImagePrompt} setPrompt={setComposerImagePrompt}/>
+        <div className="create-post-footer"><span>{composer.length}/400</span><button className="primary-button" disabled={!composer.trim()&&!composerImageFile&&!composerImagePrompt.trim()}>Share</button></div>
       </form>
     </Modal>}
     {showCreateWorld && <Modal title="Create a world" onClose={() => setShowCreateWorld(false)}>
