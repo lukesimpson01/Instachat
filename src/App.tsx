@@ -647,15 +647,9 @@ export default function App() {
         openComments={openComments} commenting={commenting} comments={comments} commentDraft={commentDraft}
         setCommentDraft={setCommentDraft} submitComment={submitComment} setStoryIndex={setStoryIndex}
         setShowStoryForm={setShowStoryForm} activeWorld={worlds.find(w => w.id === activeWorldId) ?? null} worlds={worlds}
-        setActiveWorldId={setActiveWorldId} updateClock={updateWorldClock} />}
-      {page === "worlds" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={async w => {
-        setActiveWorldId(w.id); setWorldDetail(w);
-        try {
-          const result = await api<{ world: World; characters: Character[] }>("/worlds/" + w.id);
-          setWorldDetail({ ...w, ...result.world });
-          setJobWorld({ name: w.name, characters: result.characters });
-        } catch { /* Show the saved world summary if detail loading fails. */ }
-      }} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld}
+        setActiveWorldId={setActiveWorldId} updateClock={updateWorldClock} job={job} jobWorld={jobWorld}
+        onCreateWorld={()=>setShowCreateWorld(true)} onViewWorlds={()=>setPage("worlds")} onEnterWorld={enterWorld} onExitWorld={exitWorld} onResumeWorld={loadJob} />}
+      {page === "worlds" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={world=>void enterWorld(world)} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld}
         onRetry={async () => {
           if (!job) return;
           try { const result = await post<{ job: GenerationJob }>("/generation/" + job.id + "/retry"); setJob(result.job); }
@@ -752,6 +746,37 @@ export default function App() {
   </div>;
 }
 
+function WorldHub({worlds,activeWorld,job,jobWorld,onCreate,onView,onEnter,onExit,onResume}:{
+  worlds:World[];activeWorld:World|null;job:GenerationJob|null;jobWorld:{name:string;characters?:Character[]}|null;
+  onCreate:()=>void;onView:()=>void;onEnter:(world:{id:string;name:string})=>void;onExit:()=>void;onResume:(id:string,name:string)=>void;
+}) {
+  return <section className={"world-hub"+(activeWorld?" is-active":"")}>
+    <div className="world-hub-heading">
+      <div><span className="eyebrow">{activeWorld?"CURRENT WORLD":"YOUR WORLDS"}</span>
+        <h2>{activeWorld?activeWorld.name:"Choose a world to enter"}</h2>
+        <p>{activeWorld?"Your characters, relationships and social timeline are active.":"Create a new world or resume one you have already built."}</p>
+      </div>
+      <div className="world-hub-actions">
+        {activeWorld&&<button className="secondary-button" onClick={onExit}><LogOut size={15}/> Exit world</button>}
+        <button className="primary-button" onClick={onCreate}><Plus size={15}/> Create world</button>
+      </div>
+    </div>
+    {job&&job.status!=="completed"&&<GenerationPanel job={job} worldName={jobWorld?.name??"Your world"} onRetry={()=>onResume(job.id,jobWorld?.name??"Your world")} onOpenSettings={onView}/>}
+    {activeWorld?<div className="world-active-summary">
+      <div className="world-active-meta"><span className="world-live-dot"/><strong>World session active</strong><small>Day {activeWorld.dayNumber} · {activeWorld.currentDate} · {activeWorld.currentTime}</small></div>
+      <button className="text-button" onClick={onView}>Switch world <ArrowUpRight size={14}/></button>
+    </div>:<div className="world-hub-list">
+      {worlds.slice(0,4).map(world=><div className="world-hub-row" key={world.id}>
+        <span className="world-hub-icon"><Globe2 size={18}/></span>
+        <div><strong>{world.name}</strong><small>{world.characterCount} characters · Day {world.dayNumber} · {world.currentTime}</small></div>
+        <button className="text-button" onClick={()=>onEnter(world)}>Enter <ArrowRight size={14}/></button>
+      </div>)}
+      {!worlds.length&&<p className="world-hub-empty">Your worlds will appear here after you create one.</p>}
+      <button className="world-hub-view" onClick={onView}>View all worlds <ArrowUpRight size={14}/></button>
+    </div>}
+  </section>;
+}
+
 function HomePage(props: {
   user: User; posts: PostItem[]; stories: Story[]; feedTab: string; setFeedTab: (v: string) => void;
   composer: string; setComposer: (v: string) => void; publishPost: (e: FormEvent) => void;
@@ -760,9 +785,13 @@ function HomePage(props: {
   submitComment: (id: string, e: FormEvent) => void; setStoryIndex: (v: number) => void; setShowStoryForm: (v: boolean) => void;
   activeWorld: World | null; worlds: World[]; setActiveWorldId: (v: string | null) => void;
   updateClock: (v: "pause" | "resume" | "advance") => void;
+  job:GenerationJob|null;jobWorld:{name:string;characters?:Character[]}|null;
+  onCreateWorld:()=>void;onViewWorlds:()=>void;onEnterWorld:(world:{id:string;name:string})=>void;onExitWorld:()=>void;onResumeWorld:(id:string,name:string)=>void;
 }) {
   return <div className="content-grid">
     <section className="feed-column">
+      <WorldHub worlds={props.worlds} activeWorld={props.activeWorld} job={props.job} jobWorld={props.jobWorld}
+        onCreate={props.onCreateWorld} onView={props.onViewWorlds} onEnter={props.onEnterWorld} onExit={props.onExitWorld} onResume={props.onResumeWorld}/>
       <div className="story-rail">
         <button className="story-item" onClick={() => props.setShowStoryForm(true)}>
           <span className="story-add-wrap"><Avatar src={props.user.avatar_url} name={props.user.display_name} size="lg" /><span className="add-bubble"><Plus size={13} /></span></span>
@@ -787,10 +816,7 @@ function HomePage(props: {
           <div className="composer-footer">
             <div className="composer-options">
               <span>{props.composer.length}/400</span>
-              <select aria-label="Post world" value={props.activeWorld?.id ?? ""} onChange={e => props.setActiveWorldId(e.target.value || null)}>
-                <option value="">Personal feed</option>
-                {props.worlds.map(world => <option key={world.id} value={world.id}>{world.name}</option>)}
-              </select>
+              <span className="composer-destination">{props.activeWorld ? <><Globe2 size={13}/>{props.activeWorld.name}</> : "Personal feed"}</span>
             </div>
             <button className="primary-button post-button" disabled={!props.composer.trim()}>Post</button>
           </div>
