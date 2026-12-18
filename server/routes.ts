@@ -179,12 +179,12 @@ router.get("/posts/:id/views",(req,res)=>{
 router.post("/posts", (req, res) => {
   const userId = authenticatedId(req);
   const parsed = z.object({
-    content: z.string().trim().min(1).max(400),
+    content: z.string().trim().max(400).default(""),
     worldId: z.string().optional().nullable(),
     visibility: z.enum(["public", "followers", "private"]).default("public"),
     mediaKind:z.enum(["none","upload","prompt"]).default("none"),
     imagePrompt:z.string().trim().max(1200).optional()
-  }).safeParse(req.body);
+  }).refine(value=>Boolean(value.content)||value.mediaKind!=="none",{message:"Add text or an image to your post."}).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Posts must contain between 1 and 400 characters." });
   if(parsed.data.mediaKind==="prompt"&&!parsed.data.imagePrompt?.trim()) return res.status(400).json({error:"Add text describing the mock image."});
   if (parsed.data.worldId) {
