@@ -324,6 +324,7 @@ export default function App() {
   function openSharedContent(type: string, itemId: string) {
     if (type === "post") openPost(itemId);
     else if (type === "profile") setOpenedProfileId(itemId);
+    else if (type === "character") { const character = characters.find(item => item.id === itemId); if (character) void startConversation(character.id, character.name); else notify("This character is no longer in your library."); }
     else if (type === "world") setPage("worlds");
     else if (type === "story") { setPage("home"); notify("This story may have expired."); }
   }
@@ -867,7 +868,7 @@ function MessagesPage({ conversations, activeId, onSelect, messages, draft, setD
             <div className="message-bubble"><p>{m.content}</p>
               {m.sharedType && m.sharedId && <button className="shared-message-card" onClick={() => onOpenShared(m.sharedType!,m.sharedId!)}>
                 <span className="shared-message-icon">{m.sharedType === "post" ? <MessageSquareText size={17} /> : <UserRound size={17} />}</span>
-                <span><strong>{m.sharedType === "post" ? "View shared post" : m.sharedType === "profile" ? "View shared account" : "Open shared " + m.sharedType}</strong><small>{m.sharedType === "post" ? "Open the original post and its comments" : "Open the original shared content"}</small></span>
+                <span><strong>{m.sharedType === "post" ? "View shared post" : m.sharedType === "profile" ? "View shared account" : m.sharedType === "character" ? "Open character chat" : "Open shared " + m.sharedType}</strong><small>{m.sharedType === "post" ? "Open the original post and its comments" : m.sharedType === "character" ? "Message this character" : "Open the original shared content"}</small></span>
                 <ArrowUpRight size={16} />
               </button>}
               <span>{timeAgo(m.createdAt)}</span></div>
