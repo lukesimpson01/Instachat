@@ -23,10 +23,11 @@ type Character = { id: string; name: string; username: string; bio: string; avat
 type Task = { id: string; label: string; weight: number; status: "pending" | "running" | "completed" | "failed"; progress: number; error?: string };
 type GenerationJob = { id: string; worldId: string; status: string; stage: string; progress: number; tasks: Task[]; error: string | null };
 type Conversation = { id: string; title: string; kind: string; lastMessage: string | null; lastMessageAt: string | null };
-type Message = { id: string; senderType: string; senderId: string; content: string; createdAt: string; username: string | null; displayName: string | null; avatarUrl: string | null };
+type Message = { id: string; senderType: string; senderId: string; content: string; createdAt: string; username: string | null; displayName: string | null; avatarUrl: string | null; sharedType?: string | null; sharedId?: string | null };
 type Provider = { id: string; providerId: string; label: string; maskedKey: string; baseUrl: string; model: string; isDefault: number };
 type ProviderOption = { id: string; name: string; supported: boolean; models: Array<{ id: string; label: string; supportsVision: boolean; supportsReasoning: boolean }>; requiresBaseUrl: boolean };
-type Comment = { id: string; parentId: string | null; content: string; createdAt: string; username: string; displayName: string };
+type Comment = { id: string; parentId: string | null; content: string; createdAt: string; username: string; displayName: string; avatarUrl?: string | null };
+type ShareRecipient = { key: string; type: "conversation" | "character" | "user"; id: string; name: string; avatarUrl?: string | null; subtitle?: string };
 
 type Page = "home" | "search" | "explore" | "worlds" | "messages" | "notifications" | "profile" | "characters" | "settings" | "world" | "groups" | "simulation" | "activities" | "investigations";
 
@@ -120,6 +121,9 @@ export default function App() {
   const [commentDraft, setCommentDraft] = useState("");
   const [comments, setComments] = useState<Record<string, Comment[]>>({});
   const [messageDraft, setMessageDraft] = useState("");
+  const [shareTarget, setShareTarget] = useState<PostItem | null>(null);
+  const [openedPostId, setOpenedPostId] = useState<string | null>(null);
+  const [openedProfileId, setOpenedProfileId] = useState<string | null>(null);
   const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressed = useRef(false);
@@ -226,6 +230,11 @@ export default function App() {
     const interval = window.setInterval(load, 5000);
     return () => { alive = false; window.clearInterval(interval); };
   }, [activeConversation]);
+  useEffect(() => {
+    if (!user) return;
+    const postId = new URLSearchParams(window.location.search).get("post");
+    if (postId) setOpenedPostId(postId);
+  }, [user]);
 
   async function authenticated(userValue: User) {
     setUser(userValue);
@@ -274,17 +283,49 @@ export default function App() {
       notify("Post reposted.");
     } catch (err) { notify(err instanceof Error ? err.message : "Could not repost."); }
   }
-  async function sharePost(item: PostItem) {
+  function sharePost(item: PostItem) {
+    setShareTarget(item);
+  }
+  async function sendPostToRecipient(recipient: ShareRecipient, note: string) {
+    if (!shareTarget) throw new Error("Choose a post to share.");
+    let conversationId = recipient.id;
+    if (recipient.type !== "conversation") {
+      const created = await post<{ id: string }>("/conversations", recipient.type === "character"
+        ? { characterId: recipient.id, title: recipient.name }
+        : { recipientUserId: recipient.id, title: recipient.name });
+      conversationId = created.id;
+    }
+    await post("/conversations/" + conversationId + "/share-content", {
+      contentType: "post", contentId: shareTarget.id, note: note.trim()
+    });
+  }
+  async function copyPostLink(item: PostItem) {
     try {
       const result = await post<{ url: string }>("/posts/" + item.id + "/share");
-      const fullUrl = window.location.origin + result.url;
+      const fullUrl = new URL(result.url, window.location.origin).toString();
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(fullUrl);
         notify("Post link copied.");
-      } else {
-        notify(fullUrl);
-      }
-    } catch (err) { notify(err instanceof Error ? err.message : "Could not share post."); }
+      } else notify(fullUrl);
+    } catch (err) { notify(err instanceof Error ? err.message : "Could not copy post link."); }
+  }
+  function openPost(itemId: string) {
+    setOpenedPostId(itemId);
+    const url = new URL(window.location.href);
+    url.searchParams.set("post", itemId);
+    window.history.replaceState({}, "", url);
+  }
+  function closePostDetail() {
+    setOpenedPostId(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("post");
+    window.history.replaceState({}, "", url);
+  }
+  function openSharedContent(type: string, itemId: string) {
+    if (type === "post") openPost(itemId);
+    else if (type === "profile") setOpenedProfileId(itemId);
+    else if (type === "world") setPage("worlds");
+    else if (type === "story") { setPage("home"); notify("This story may have expired."); }
   }
   async function toggleFollow(userId: string) {
     try {
@@ -431,6 +472,12 @@ export default function App() {
       await loadSocial(); setActiveConversation(result.id); setPage("messages");
     } catch (err) { notify(err instanceof Error ? err.message : "Could not start conversation."); }
   }
+  async function startUserConversation(userId: string, title: string) {
+    try {
+      const result = await post<{ id: string }>("/conversations", { recipientUserId: userId, title });
+      await loadSocial(); setActiveConversation(result.id); setPage("messages");
+    } catch (err) { notify(err instanceof Error ? err.message : "Could not start conversation."); }
+  }
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     if (!activeConversation || !messageDraft.trim()) return;
@@ -540,12 +587,12 @@ export default function App() {
         }} onOpenSettings={() => setPage("settings")} worldDetail={worldDetail} updateClock={updateWorldClock} />}
       {page === "characters" && <CharactersPage characters={characters} onAdd={() => setShowCharacterForm(true)} onMessage={startConversation} onAvatar={uploadCharacterAvatar} />}
       {page === "messages" && <MessagesPage conversations={conversations} activeId={activeConversation} onSelect={setActiveConversation}
-        messages={messages} draft={messageDraft} setDraft={setMessageDraft} onSend={sendMessage} characters={characters} onStart={startConversation} />}
+        messages={messages} draft={messageDraft} setDraft={setMessageDraft} onSend={sendMessage} characters={characters} onStart={startConversation} onOpenShared={openSharedContent} />}
       {page === "groups" && <GroupChatsPage worlds={worlds} characters={characters} onOpen={id => { setActiveConversation(id); setPage("messages"); }} notify={notify} />}
       {page === "simulation" && <SimulationSettingsPage worlds={worlds} notify={notify} />}
       {page === "activities" && <ActivitiesPage worlds={worlds} characters={characters} notify={notify} />}
       {page === "investigations" && <InvestigationsPage worlds={worlds} notify={notify} />}
-      {page === "search" && <SearchPage value={search} setValue={setSearch} onSearch={searchNow} results={searchResults} onMessage={startConversation} onFollow={toggleFollow} />}
+      {page === "search" && <SearchPage value={search} setValue={setSearch} onSearch={searchNow} results={searchResults} onMessage={startConversation} onFollow={toggleFollow} onOpenPost={openPost} onOpenProfile={id => setOpenedProfileId(id)} />}
       {page === "explore" && <ExplorePage onSearch={() => setPage("search")} onWorlds={() => setPage("worlds")} onCharacters={() => setPage("characters")} />}
       {page === "notifications" && <NotificationsPage />}
       {page === "profile" && <ProfilePage user={user} posts={posts} onEdit={() => setShowProfileEditor(true)} />}
@@ -613,6 +660,11 @@ export default function App() {
       <button className="secondary-button full-width" onClick={() => { setShowAccountSwitcher(false); void signOut(); }}>Sign in to another account</button>
       <p className="form-hint">Account switching keeps your saved sessions separate. Sign out to use another account on this browser.</p>
     </Modal>}
+    {openedPostId && <PostDetailModal postId={openedPostId} onClose={closePostDetail} onShare={sharePost} notify={notify} />}
+    {openedProfileId && <ProfileDetailModal userId={openedProfileId} onClose={() => setOpenedProfileId(null)} onOpenPost={openPost} onMessage={startUserConversation} />}
+    {shareTarget && <SharePostModal item={shareTarget} conversations={conversations} characters={characters}
+      onClose={() => setShareTarget(null)} onSend={sendPostToRecipient} onCopyLink={() => copyPostLink(shareTarget)} />}
+
   </div>
   <AnimatePresence>
     {splashVisible && <motion.div key="splash" className="splash-screen" initial={{ opacity: 1 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.42, ease: [0.4, 0, 1, 1] }}>
