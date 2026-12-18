@@ -293,8 +293,11 @@ router.get("/generation/:jobId/events", (req, res) => {
 router.get("/characters", (req, res) => {
   const userId = authenticatedId(req);
   const characters = db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl,c.kind,c.personality_json AS personality,c.created_at AS createdAt,(SELECT COUNT(*) FROM world_characters wc WHERE wc.character_id=c.id) AS worldCount FROM characters c WHERE c.owner_id=? ORDER BY c.created_at DESC")
-    .all(userId);
-  res.json({ characters: characters.map(item => ({ ...item, personality: JSON.parse(String((item as { personality: string }).personality)) })) });
+    .all(userId) as Array<{
+      id: string; name: string; username: string; bio: string; avatarUrl: string | null;
+      kind: string; personality: string; createdAt: string; worldCount: number;
+    }>;
+  res.json({ characters: characters.map(item => ({ ...item, personality: JSON.parse(item.personality) as unknown })) });
 });
 
 router.post("/characters", (req, res) => {
