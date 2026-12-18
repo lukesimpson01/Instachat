@@ -5,7 +5,7 @@ import {
   Camera, Search, Globe2, MessagesSquare, Bell, Plus,
   UserRound, Heart, MessageCircle, Repeat2, Send, Bookmark,
   X, ArrowLeft, ArrowRight, Sparkles, ImagePlus, Image, Eye, BarChart3,
-  Clock3, Pause, Play, RefreshCw, Check, Circle, Settings as SettingsIcon,
+  Pause, Play, RefreshCw, Check, Circle, Settings as SettingsIcon,
   Users, MessageSquareText, ShieldCheck, KeyRound, LogOut, PlusCircle,
   LoaderCircle, ArrowUpRight, SlidersHorizontal, CheckCircle2, AlertCircle
 } from "lucide-react";
