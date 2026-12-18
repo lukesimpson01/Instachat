@@ -86,7 +86,7 @@ const SEARCH_STOP_WORDS=new Set(["find","search","look","lookup","up","show","me
 function getSearchIntent(message:string):SearchIntent|null {
   if(!/\b(find|search|look\s*up|show\s+me|pull\s+up|discover)\b/i.test(message)) return null;
   const posts=/\b(posts?|pictures?|photos?|reels?)\b/i.test(message);
-  const accounts=/\b(accounts?|profiles?|users?|people|person|creators?)\b/i.test(message)||/@[a-z0-9_.]+/i.test(message);
+  const accounts=/\b(accounts?|profiles?|users?|people|person|creators?|characters?)\b/i.test(message)||/@[a-z0-9_.]+/i.test(message);
   if(!posts&&!accounts) return null;
   const tokens=(message.match(/@[a-z0-9_.]+|[a-z0-9_.'-]{2,}/gi)??[])
     .filter(token=>!SEARCH_STOP_WORDS.has(token.toLowerCase().replace(/^@/,"")));
@@ -124,8 +124,13 @@ function findSocialContent(userId:string,intent:SearchIntent) {
     const accounts=db.prepare("SELECT id,username,display_name AS displayName,bio FROM users WHERE id<>? AND ("+matchSql+") ORDER BY username LIMIT 5")
       .all(userId,...matchParams) as Array<{id:string;username:string;displayName:string;bio:string}>;
     foundAccounts.push(...accounts);
+    const characterNeedles=needles.length?needles.slice(0,2):["%"+raw+"%"];
+    const characterSql=characterNeedles.map(() => "(username LIKE ? OR name LIKE ? OR bio LIKE ?)").join(" OR ");
+    const characters=db.prepare("SELECT id,name,username,bio FROM characters WHERE owner_id=? AND ("+characterSql+") ORDER BY name LIMIT 5")
+      .all(userId,...characterNeedles.flatMap(needle=>[needle,needle,needle])) as Array<{id:string;name:string;username:string;bio:string}>;
+    foundCharacters.push(...characters);
   }
-  return {posts:foundPosts,accounts:foundAccounts};
+  return {posts:foundPosts,accounts:foundAccounts,characters:foundCharacters};
 }
 
 function performRequestedPostAction(conversationId:string,ownerId:string,characterId:string,text:string) {
