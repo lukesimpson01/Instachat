@@ -220,7 +220,7 @@ extendedRouter.get("/group-chats/:id",(req,res)=>{
   const userId=authenticatedId(req);
   if(!canAccessConversation(req.params.id,userId)) return res.status(404).json({error:"Group chat not found."});
   const settings=db.prepare("SELECT context,autonomous,pace,max_messages_per_burst AS maxMessages,participation_mode AS participationMode,paused FROM group_chat_settings WHERE conversation_id=?").get(req.params.id);
-  const members=db.prepare("SELECT cm.actor_type AS actorType,cm.actor_id AS actorId,COALESCE(c.name,u.display_name) AS displayName,COALESCE(c.username,u.username) AS username,c.avatar_url AS avatarUrl FROM conversation_members cm LEFT JOIN characters c ON cm.actor_type='character' AND c.id=cm.actor_id LEFT JOIN users u ON cm.actor_type='user' AND u.id=cm.actor_id WHERE cm.conversation_id=? ORDER BY cm.joined_at").all(req.params.id);
+  const members=db.prepare("SELECT cm.actor_type AS actorType,cm.actor_id AS actorId,COALESCE(c.name,wp.display_name,u.display_name) AS displayName,COALESCE(c.username,wp.username,u.username) AS username,COALESCE(c.avatar_url,wp.avatar_url,u.avatar_url) AS avatarUrl FROM conversation_members cm LEFT JOIN characters c ON cm.actor_type='character' AND c.id=cm.actor_id LEFT JOIN users u ON cm.actor_type='user' AND u.id=cm.actor_id LEFT JOIN conversations cv ON cv.id=cm.conversation_id LEFT JOIN world_profiles wp ON wp.world_id=cv.world_id AND wp.user_id=cm.actor_id WHERE cm.conversation_id=? ORDER BY cm.joined_at").all(req.params.id);
   res.json({settings,members});
 });
 extendedRouter.patch("/group-chats/:id",(req,res)=>{
@@ -542,12 +542,13 @@ extendedRouter.post("/assets/upload",async(req,res)=>{
   const parsed=z.object({
     mimeType:z.enum(["image/jpeg","image/png","image/webp"]),
     dataBase64:z.string().min(1).max(2800000),
-    targetType:z.enum(["user","character","post"]).default("user"),
+    targetType:z.enum(["user","character","post","world-profile"]).default("user"),
     targetId:z.string().optional(),
     attribution:z.string().max(500).optional()
   }).safeParse(req.body);
   if(!parsed.success)return res.status(400).json({error:"Upload a JPEG, PNG or WebP image under 2 MB."});
   if(parsed.data.targetType!=="user"&&!parsed.data.targetId)return res.status(400).json({error:"Choose content for this image."});
+  if(parsed.data.targetType==="world-profile" && !isWorldMember(parsed.data.targetId!,userId))return res.status(404).json({error:"World not found."});
   if(parsed.data.targetType==="character"){
     const exists=db.prepare("SELECT 1 FROM characters WHERE id=? AND owner_id=?").get(parsed.data.targetId,userId);
     if(!exists)return res.status(404).json({error:"Character not found."});
@@ -572,6 +573,7 @@ extendedRouter.post("/assets/upload",async(req,res)=>{
     .run(assetId,userId,assetType,filename,parsed.data.mimeType,buffer.length,parsed.data.attribution??null,stamp);
   const url="/uploads/"+filename;
   if(parsed.data.targetType==="user")db.prepare("UPDATE users SET avatar_url=?,updated_at=? WHERE id=?").run(url,stamp,userId);
+  else if(parsed.data.targetType==="world-profile")db.prepare("UPDATE world_profiles SET avatar_url=?,updated_at=? WHERE world_id=? AND user_id=?").run(url,stamp,parsed.data.targetId,userId);
   else if(parsed.data.targetType==="character")db.prepare("UPDATE characters SET avatar_url=?,updated_at=? WHERE id=? AND owner_id=?").run(url,stamp,parsed.data.targetId,userId);
   else db.prepare("UPDATE posts SET media_url=?,media_kind='upload',image_prompt=NULL,updated_at=? WHERE id=? AND owner_id=?").run(url,stamp,parsed.data.targetId,userId);
   res.status(201).json({assetId,url,sizeBytes:buffer.length,assetType});
@@ -583,6 +585,7 @@ extendedRouter.delete("/assets/:id",async(req,res)=>{
   await unlink(resolve(uploadRoot,asset.storageKey)).catch(()=>undefined);
   db.prepare("DELETE FROM assets WHERE id=? AND owner_id=?").run(req.params.id,userId);
   db.prepare("UPDATE users SET avatar_url=NULL,updated_at=? WHERE id=? AND avatar_url=?").run(now(),userId,"/uploads/"+asset.storageKey);
+  db.prepare("UPDATE world_profiles SET avatar_url=NULL,updated_at=? WHERE user_id=? AND avatar_url=?").run(now(),userId,"/uploads/"+asset.storageKey);
   db.prepare("UPDATE characters SET avatar_url=NULL,updated_at=? WHERE owner_id=? AND avatar_url=?").run(now(),userId,"/uploads/"+asset.storageKey);
   db.prepare("UPDATE posts SET media_url=NULL,updated_at=? WHERE owner_id=? AND media_url=?").run(now(),userId,"/uploads/"+asset.storageKey);
   res.json({deleted:true});
