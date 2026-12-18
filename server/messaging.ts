@@ -71,7 +71,7 @@ function buildSharedContext(userId:string,recent:SharedMessage[]) {
     } else if(message.sharedType==="profile"){
       const profile=db.prepare("SELECT username,display_name AS displayName,bio FROM users WHERE id=?").get(message.sharedId!) as {username:string;displayName:string;bio:string}|undefined;
       if(profile) blocks.push("A profile shared in this conversation: @"+profile.username+" ("+profile.displayName+"). Bio: "+profile.bio.slice(0,400)+".");
-    } else if(message.sharedType==="story"){
+    } else if(message.sharedType==="character"){\n      const character=db.prepare("SELECT name,username,bio FROM characters WHERE id=? AND owner_id=?").get(message.sharedId!,userId) as {name:string;username:string;bio:string}|undefined;\n      if(character) blocks.push("A character profile shared in this conversation: "+character.name+" (@"+character.username+"). Bio: "+character.bio.slice(0,400)+".");\n    } else if(message.sharedType==="story"){
       const story=db.prepare("SELECT content,expires_at AS expiresAt FROM stories WHERE id=?").get(message.sharedId!) as {content:string;expiresAt:string}|undefined;
       if(story&&story.expiresAt>now()) blocks.push("A story shared in this conversation: "+story.content.slice(0,500));
     } else if(message.sharedType==="world"){
@@ -82,7 +82,7 @@ function buildSharedContext(userId:string,recent:SharedMessage[]) {
   return blocks.join("\n\n");
 }
 
-const SEARCH_STOP_WORDS=new Set(["find","search","look","lookup","up","show","me","pull","please","can","you","could","would","the","a","an","some","any","for","of","to","with","about","that","where","who","which","is","are","has","have","on","from","by","post","posts","account","accounts","profile","profiles","user","users","person","people","creator","creators","picture","pictures","photo","photos","reel","reels"]);
+const SEARCH_STOP_WORDS=new Set(["find","search","look","lookup","up","show","me","pull","please","can","you","could","would","the","a","an","some","any","for","of","to","with","about","that","where","who","which","is","are","has","have","on","from","by","post","posts","account","accounts","profile","profiles","user","users","person","people","creator","creators","character","characters","named","picture","pictures","photo","photos","reel","reels"]);
 function getSearchIntent(message:string):SearchIntent|null {
   if(!/\b(find|search|look\s*up|show\s+me|pull\s+up|discover)\b/i.test(message)) return null;
   const posts=/\b(posts?|pictures?|photos?|reels?)\b/i.test(message);
@@ -99,7 +99,7 @@ function findSocialContent(userId:string,intent:SearchIntent) {
   const terms=(raw.match(/@[a-z0-9_.]+|[a-z0-9_.'-]{2,}/gi)??[raw]).map(term=>term.replace(/^@/,"")).filter(Boolean).slice(0,7);
   const needles=terms.map(term=>"%"+term.replace(/[%_]/g,"")+"%");
   const foundPosts:PostRow[]=[];
-  const foundAccounts:Array<{id:string;username:string;displayName:string;bio:string}>=[];
+  const foundAccounts:Array<{id:string;username:string;displayName:string;bio:string}>=[];\n  const foundCharacters:Array<{id:string;name:string;username:string;bio:string}>=[];
   if(intent.posts){
     const matchSql=needles.map(()=>"(p.content LIKE ? OR u.username LIKE ? OR u.display_name LIKE ? OR ch.username LIKE ? OR ch.name LIKE ?)").join(" OR ")||"(p.content LIKE ?)";
     const matchParams=needles.length?needles.flatMap(needle=>[needle,needle,needle,needle,needle]):["%"+raw+"%"];
