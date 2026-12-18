@@ -6,7 +6,7 @@ import {
   UserRound, Heart, MessageCircle, Repeat2, Send, Bookmark,
   X, ArrowLeft, ArrowRight, Sparkles, ImagePlus, Image, Eye, BarChart3,
   Pause, Play, RefreshCw, Check, Circle, Settings as SettingsIcon,
-  Users, MessageSquareText, ShieldCheck, KeyRound, LogOut, PlusCircle,
+  Users, MessageSquareText, ShieldCheck, KeyRound, LogOut, PlusCircle, Target,
   LoaderCircle, ArrowUpRight, SlidersHorizontal, CheckCircle2, AlertCircle
 } from "lucide-react";
 import { api, post } from "./api";
