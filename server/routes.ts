@@ -104,6 +104,38 @@ router.get("/feed", (req, res) => {
   res.json({posts:rows});
 });
 
+
+router.get("/posts/:id", (req, res) => {
+  const userId = authenticatedId(req);
+  const postItem = db.prepare(`
+    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,
+      CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
+      CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
+      CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
+      p.actor_type AS actorType,p.actor_id AS actorId,
+      (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likeCount,
+      (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount,
+      EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id=p.id AND l.user_id=?) AS liked,
+      EXISTS(SELECT 1 FROM saved_posts s WHERE s.post_id=p.id AND s.user_id=?) AS saved
+    FROM posts p JOIN users u ON u.id=p.owner_id
+    LEFT JOIN characters ch ON p.actor_type='character' AND ch.id=p.actor_id
+    WHERE p.id=?
+  `).get(userId,userId,req.params.id) as (PostItem & { ownerId:string;worldId:string|null;visibility:string }) | undefined;
+  if (!postItem || !canReadPost(userId,postItem)) return res.status(404).json({error:"Post not found."});
+  const comments = db.prepare(`
+    SELECT c.id,c.parent_id AS parentId,c.content,c.created_at AS createdAt,
+      CASE WHEN c.actor_type='character' THEN ch.username ELSE u.username END AS username,
+      CASE WHEN c.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
+      CASE WHEN c.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
+      c.actor_type AS actorType,c.actor_id AS actorId
+    FROM comments c
+    LEFT JOIN users u ON c.actor_type='user' AND u.id=c.owner_id
+    LEFT JOIN characters ch ON c.actor_type='character' AND ch.id=c.actor_id
+    WHERE c.post_id=? ORDER BY c.created_at ASC LIMIT 60
+  `).all(req.params.id);
+  res.json({post:postItem,comments});
+});
+
 router.post("/posts", (req, res) => {
   const userId = authenticatedId(req);
   const parsed = z.object({
@@ -434,6 +466,28 @@ router.patch("/profile", (req, res) => {
   res.json({ user: userFromRequest(userId) });
 });
 
+
+router.get("/users/:id", (req, res) => {
+  const userId = authenticatedId(req);
+  const account = db.prepare("SELECT id,username,display_name AS displayName,bio,avatar_url AS avatarUrl,created_at AS createdAt FROM users WHERE id=?")
+    .get(req.params.id) as {id:string;username:string;displayName:string;bio:string;avatarUrl:string|null;createdAt:string}|undefined;
+  if (!account) return res.status(404).json({error:"Account not found."});
+  const following = Boolean(db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(userId,account.id));
+  const rawPosts = db.prepare(`
+    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,
+      u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl,
+      (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likeCount,
+      (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount,
+      EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id=p.id AND l.user_id=?) AS liked,
+      EXISTS(SELECT 1 FROM saved_posts s WHERE s.post_id=p.id AND s.user_id=?) AS saved
+    FROM posts p JOIN users u ON u.id=p.owner_id
+    WHERE p.owner_id=? AND (p.visibility='public' OR p.visibility='followers' OR p.owner_id=?)
+    ORDER BY p.created_at DESC LIMIT 40
+  `).all(userId,userId,account.id,userId) as Array<PostItem & {ownerId:string;worldId:string|null;visibility:string}>;
+  const posts = rawPosts.filter(item=>canReadPost(userId,item));
+  res.json({user:{...account,following,postCount:posts.length},posts});
+});
+
 router.post("/users/:id/follow", (req, res) => {
   const userId = authenticatedId(req);
   if (req.params.id === userId) return res.status(400).json({ error: "You cannot follow your own account." });
@@ -460,9 +514,9 @@ router.post("/posts/:id/repost", (req, res) => {
 
 router.post("/posts/:id/share", (req, res) => {
   const userId = authenticatedId(req);
-  const original = db.prepare("SELECT id,world_id FROM posts WHERE id=? AND (visibility='public' OR owner_id=?)").get(req.params.id, userId) as { id: string; world_id: string | null } | undefined;
-  if (!original) return res.status(404).json({ error: "Post not found." });
-  recordEvent({ worldId: original.world_id, actorType: "user", actorId: userId, type: "post.shared", entityId: original.id });
+  const original = db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId,visibility FROM posts WHERE id=?").get(req.params.id) as {id:string;ownerId:string;worldId:string|null;visibility:string}|undefined;
+  if (!original || !canReadPost(userId,original)) return res.status(404).json({ error: "Post not found." });
+  recordEvent({ worldId: original.worldId, actorType: "user", actorId: userId, type: "post.shared", entityId: original.id });
   res.json({ url: "/?post=" + original.id });
 });
 
@@ -474,7 +528,19 @@ router.get("/search", (req, res) => {
   const users = db.prepare("SELECT u.id,u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl,EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=u.id) AS following FROM users u WHERE (u.username LIKE ? OR u.display_name LIKE ?) AND u.id<>? LIMIT 12").all(userId, needle, needle, userId);
   const characters = db.prepare("SELECT id,name,username,bio,avatar_url AS avatarUrl FROM characters WHERE owner_id=? AND (name LIKE ? OR username LIKE ?) LIMIT 12").all(userId, needle, needle);
   const worlds = db.prepare("SELECT id,name,description FROM worlds WHERE owner_id=? AND (name LIKE ? OR description LIKE ?) LIMIT 12").all(userId, needle, needle);
-  const posts = db.prepare("SELECT p.id,p.content,p.created_at AS createdAt,u.username FROM posts p JOIN users u ON u.id=p.owner_id WHERE (p.visibility='public' OR p.owner_id=?) AND p.content LIKE ? LIMIT 12").all(userId, needle);
+  const rawPosts = db.prepare(`
+    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,
+      CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
+      CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
+      CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
+      (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likeCount,
+      (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount
+    FROM posts p JOIN users u ON u.id=p.owner_id
+    LEFT JOIN characters ch ON p.actor_type='character' AND ch.id=p.actor_id
+    WHERE (p.visibility='public' OR p.owner_id=? OR (p.visibility='followers' AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=p.owner_id)))
+      AND p.content LIKE ? ORDER BY p.created_at DESC LIMIT 30
+  `).all(userId,userId,needle) as Array<PostItem & {ownerId:string;worldId:string|null;visibility:string}>;
+  const posts = rawPosts.filter(item=>canReadPost(userId,item)).slice(0,12);
   res.json({ users, characters, worlds, posts });
 });
 
