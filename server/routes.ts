@@ -1,0 +1,432 @@
+import { Router } from "express";
+import { z } from "zod";
+import { db, newId, now } from "./db.js";
+import { createSession, clearSessionCookie, logout, requireAuth, userFromRequest, authenticatedId } from "./auth.js";
+import { hashPassword, verifyPassword } from "./security.js";
+import { createGenerationJob, getGenerationJob, retryGenerationJob, streamEvents } from "./generation.js";
+import { deleteProvider, listProviders, providerCatalog, saveProvider, testProvider, usageSummary, type ProviderInput } from "./ai.js";
+import { boundedText } from "./logic.js";
+
+export const router = Router();
+
+function recordEvent(input: {
+  worldId?: string | null; actorType: string; actorId: string; type: string;
+  entityId?: string | null; visibility?: string; metadata?: Record<string, unknown>;
+}) {
+  db.prepare("INSERT INTO social_events (id,world_id,actor_type,actor_id,event_type,entity_id,visibility,metadata_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
+    .run(newId(), input.worldId ?? null, input.actorType, input.actorId, input.type,
+      input.entityId ?? null, input.visibility ?? "public", JSON.stringify(input.metadata ?? {}), now());
+}
+
+const credentialsSchema = z.object({
+  providerId: z.enum(["deepseek", "openai", "custom"]),
+  label: z.string().max(80).optional(),
+  apiKey: z.string().min(8).max(500),
+  baseUrl: z.string().url().max(400).optional().or(z.literal("")),
+  model: z.string().min(1).max(120),
+  makeDefault: z.boolean().optional()
+});
+
+router.get("/health", (_req, res) => res.json({ ok: true, service: "instachat-api", time: now() }));
+
+router.post("/auth/register", (req, res) => {
+  const parsed = z.object({
+    username: z.string().trim().min(3).max(24).regex(/^[a-zA-Z0-9_.]+$/),
+    displayName: z.string().trim().min(1).max(60),
+    password: z.string().min(10).max(200)
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Use a 3–24 character username, a display name, and a password of at least 10 characters." });
+  const { username, displayName, password } = parsed.data;
+  const id = newId();
+  try {
+    db.prepare("INSERT INTO users (id,username,display_name,password_hash,created_at,updated_at) VALUES(?,?,?,?,?,?)")
+      .run(id, username.toLowerCase(), displayName, hashPassword(password), now(), now());
+    createSession(id, res);
+    return res.status(201).json({ user: userFromRequest(id) });
+  } catch (error) {
+    const message = error instanceof Error && error.message.includes("UNIQUE") ? "That username is already taken." : "Could not create your account.";
+    return res.status(409).json({ error: message });
+  }
+});
+
+router.post("/auth/login", (req, res) => {
+  const parsed = z.object({ username: z.string().trim().min(1), password: z.string().min(1) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Enter your username and password." });
+  const user = db.prepare("SELECT id,password_hash FROM users WHERE username=? COLLATE NOCASE")
+    .get(parsed.data.username) as { id: string; password_hash: string } | undefined;
+  if (!user || !verifyPassword(parsed.data.password, user.password_hash)) return res.status(401).json({ error: "Those sign-in details did not match." });
+  createSession(user.id, res);
+  return res.json({ user: userFromRequest(user.id) });
+});
+
+router.post("/auth/logout", (req, res) => {
+  logout(req);
+  clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
+router.use(requireAuth);
+
+router.get("/auth/me", (req, res) => res.json({ user: userFromRequest(authenticatedId(req)) }));
+
+router.get("/feed", (req, res) => {
+  const userId = authenticatedId(req);
+  const limit = Math.min(60, Math.max(1, Number(req.query.limit) || 40));
+  const rows = db.prepare(\`
+    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,
+      u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl,
+      (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id) AS likeCount,
+      (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount,
+      EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id=p.id AND l.user_id=?) AS liked,
+      EXISTS(SELECT 1 FROM saved_posts s WHERE s.post_id=p.id AND s.user_id=?) AS saved
+    FROM posts p JOIN users u ON u.id=p.owner_id
+    WHERE p.visibility='public' OR p.owner_id=?
+    ORDER BY p.created_at DESC LIMIT ?\`).all(userId, userId, userId, limit);
+  res.json({ posts: rows });
+});
+
+router.post("/posts", (req, res) => {
+  const userId = authenticatedId(req);
+  const parsed = z.object({
+    content: z.string().trim().min(1).max(400),
+    worldId: z.string().optional().nullable(),
+    visibility: z.enum(["public", "followers", "private"]).default("public")
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Posts must contain between 1 and 400 characters." });
+  if (parsed.data.worldId) {
+    const world = db.prepare("SELECT id FROM worlds WHERE id=? AND owner_id=?").get(parsed.data.worldId, userId);
+    if (!world) return res.status(404).json({ error: "World not found." });
+  }
+  const id = newId();
+  const stamp = now();
+  db.prepare("INSERT INTO posts (id,owner_id,world_id,content,visibility,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
+    .run(id, userId, parsed.data.worldId ?? null, parsed.data.content, parsed.data.visibility, stamp, stamp);
+  recordEvent({ worldId: parsed.data.worldId, actorType: "user", actorId: userId, type: "post.created", entityId: id, visibility: parsed.data.visibility });
+  res.status(201).json({ id, createdAt: stamp });
+});
+
+router.post("/posts/:id/like", (req, res) => {
+  const userId = authenticatedId(req);
+  const post = db.prepare("SELECT id,world_id FROM posts WHERE id=? AND (visibility='public' OR owner_id=?)").get(req.params.id, userId) as { id: string; world_id: string | null } | undefined;
+  if (!post) return res.status(404).json({ error: "Post not found." });
+  const existing = db.prepare("SELECT 1 AS yes FROM post_likes WHERE post_id=? AND user_id=?").get(post.id, userId);
+  if (existing) db.prepare("DELETE FROM post_likes WHERE post_id=? AND user_id=?").run(post.id, userId);
+  else {
+    db.prepare("INSERT INTO post_likes (post_id,user_id,created_at) VALUES(?,?,?)").run(post.id, userId, now());
+    recordEvent({ worldId: post.world_id, actorType: "user", actorId: userId, type: "post.liked", entityId: post.id });
+  }
+  const count = (db.prepare("SELECT COUNT(*) AS count FROM post_likes WHERE post_id=?").get(post.id) as { count: number }).count;
+  res.json({ liked: !existing, likeCount: count });
+});
+
+router.post("/posts/:id/save", (req, res) => {
+  const userId = authenticatedId(req);
+  const post = db.prepare("SELECT id FROM posts WHERE id=? AND (visibility='public' OR owner_id=?)").get(req.params.id, userId);
+  if (!post) return res.status(404).json({ error: "Post not found." });
+  const exists = db.prepare("SELECT 1 AS yes FROM saved_posts WHERE post_id=? AND user_id=?").get(req.params.id, userId);
+  if (exists) db.prepare("DELETE FROM saved_posts WHERE post_id=? AND user_id=?").run(req.params.id, userId);
+  else db.prepare("INSERT INTO saved_posts (post_id,user_id,created_at) VALUES(?,?,?)").run(req.params.id, userId, now());
+  res.json({ saved: !exists });
+});
+
+router.get("/posts/:id/comments", (req, res) => {
+  const userId = authenticatedId(req);
+  const post = db.prepare("SELECT id FROM posts WHERE id=? AND (visibility='public' OR owner_id=?)").get(req.params.id, userId);
+  if (!post) return res.status(404).json({ error: "Post not found." });
+  const comments = db.prepare("SELECT c.id,c.parent_id AS parentId,c.content,c.created_at AS createdAt,u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl FROM comments c JOIN users u ON u.id=c.owner_id WHERE c.post_id=? ORDER BY c.created_at ASC")
+    .all(req.params.id);
+  res.json({ comments });
+});
+
+router.post("/posts/:id/comments", (req, res) => {
+  const userId = authenticatedId(req);
+  const post = db.prepare("SELECT id,world_id FROM posts WHERE id=? AND (visibility='public' OR owner_id=?)").get(req.params.id, userId) as { id: string; world_id: string | null } | undefined;
+  if (!post) return res.status(404).json({ error: "Post not found." });
+  const parsed = z.object({ content: z.string().trim().min(1).max(1000), parentId: z.string().optional().nullable() }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Comments must contain 1–1,000 characters." });
+  if (parsed.data.parentId) {
+    const parent = db.prepare("SELECT id FROM comments WHERE id=? AND post_id=?").get(parsed.data.parentId, post.id);
+    if (!parent) return res.status(400).json({ error: "Reply target is not part of this post." });
+  }
+  const id = newId();
+  db.prepare("INSERT INTO comments (id,post_id,owner_id,parent_id,content,created_at) VALUES(?,?,?,?,?,?)")
+    .run(id, post.id, userId, parsed.data.parentId ?? null, parsed.data.content, now());
+  recordEvent({ worldId: post.world_id, actorType: "user", actorId: userId, type: parsed.data.parentId ? "comment.replied" : "comment.created", entityId: id });
+  res.status(201).json({ id });
+});
+
+router.get("/stories", (req, res) => {
+  const userId = authenticatedId(req);
+  const stories = db.prepare("SELECT s.id,s.owner_id AS ownerId,s.content,s.background,s.created_at AS createdAt,s.expires_at AS expiresAt,u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl FROM stories s JOIN users u ON u.id=s.owner_id WHERE s.expires_at>? AND (s.audience='public' OR s.owner_id=?) ORDER BY s.created_at DESC")
+    .all(now(), userId);
+  res.json({ stories });
+});
+
+router.post("/stories", (req, res) => {
+  const userId = authenticatedId(req);
+  const parsed = z.object({ content: z.string().trim().min(1).max(500), background: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), audience: z.enum(["public", "followers", "private"]).default("public") }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Stories must contain 1–500 characters." });
+  const id = newId();
+  const stamp = now();
+  const expiry = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  db.prepare("INSERT INTO stories (id,owner_id,content,background,audience,expires_at,created_at) VALUES(?,?,?,?,?,?,?)")
+    .run(id, userId, parsed.data.content, parsed.data.background ?? "#1877F2", parsed.data.audience, expiry, stamp);
+  recordEvent({ actorType: "user", actorId: userId, type: "story.published", entityId: id, visibility: parsed.data.audience });
+  res.status(201).json({ id, expiresAt: expiry });
+});
+
+router.get("/worlds", (req, res) => {
+  const rows = db.prepare("SELECT w.id,w.name,w.description,w.day_number AS dayNumber,w.current_date AS currentDate,w.current_time AS currentTime,w.paused,w.created_at AS createdAt,(SELECT COUNT(*) FROM world_characters wc WHERE wc.world_id=w.id) AS characterCount FROM worlds w WHERE w.owner_id=? ORDER BY w.updated_at DESC")
+    .all(authenticatedId(req));
+  res.json({ worlds: rows });
+});
+
+router.post("/worlds", (req, res) => {
+  const userId = authenticatedId(req);
+  const parsed = z.object({
+    name: z.string().trim().min(2).max(80),
+    description: z.string().trim().min(10).max(5000),
+    setting: z.string().max(160).optional(),
+    genre: z.string().max(100).optional(),
+    timePeriod: z.string().max(100).optional(),
+    playerPersona: z.object({
+      name: z.string().max(80).optional(),
+      personality: z.string().max(500).optional(),
+      interests: z.array(z.string().max(80)).max(12).optional()
+    }).optional()
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Add a world name and a scenario with at least 10 characters." });
+  const id = newId();
+  const stamp = now();
+  const scenario = {
+    setting: parsed.data.setting ?? "", genre: parsed.data.genre ?? "",
+    timePeriod: parsed.data.timePeriod ?? "", playerPersona: parsed.data.playerPersona ?? {},
+    rules: [], socialNorms: [], startingSituation: parsed.data.description
+  };
+  db.prepare("INSERT INTO worlds (id,owner_id,name,description,scenario_json,current_date,current_time,day_number,paused,time_scale,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run(id, userId, parsed.data.name, parsed.data.description, JSON.stringify(scenario), stamp.slice(0, 10), stamp.slice(11, 16), 1, 0, 1, stamp, stamp);
+  const job = createGenerationJob(userId, id);
+  res.status(201).json({ worldId: id, generation: job });
+});
+
+router.get("/worlds/:id", (req, res) => {
+  const userId = authenticatedId(req);
+  const world = db.prepare("SELECT id,name,description,scenario_json AS scenario,day_number AS dayNumber,current_date AS currentDate,current_time AS currentTime,paused,time_scale AS timeScale,created_at AS createdAt FROM worlds WHERE id=? AND owner_id=?")
+    .get(req.params.id, userId) as Record<string, unknown> | undefined;
+  if (!world) return res.status(404).json({ error: "World not found." });
+  const characters = db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl,c.personality_json AS personality FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY c.name")
+    .all(req.params.id);
+  res.json({ world: { ...world, scenario: JSON.parse(String(world.scenario)) }, characters });
+});
+
+router.post("/worlds/:id/generate", (req, res) => {
+  const userId = authenticatedId(req);
+  const world = db.prepare("SELECT id FROM worlds WHERE id=? AND owner_id=?").get(req.params.id, userId);
+  if (!world) return res.status(404).json({ error: "World not found." });
+  const latest = db.prepare("SELECT id,status FROM generation_jobs WHERE world_id=? ORDER BY created_at DESC LIMIT 1").get(req.params.id) as { id: string; status: string } | undefined;
+  if (latest && ["queued", "running"].includes(latest.status)) return res.status(409).json({ error: "This world already has a generation job in progress.", jobId: latest.id });
+  const job = createGenerationJob(userId, req.params.id);
+  res.status(202).json({ generation: job });
+});
+
+router.get("/generation/:jobId", (req, res) => {
+  const userId = authenticatedId(req);
+  const job = getGenerationJob(req.params.jobId);
+  if (!job) return res.status(404).json({ error: "Generation job not found." });
+  const owner = db.prepare("SELECT 1 AS yes FROM generation_jobs WHERE id=? AND owner_id=?").get(req.params.jobId, userId);
+  if (!owner) return res.status(404).json({ error: "Generation job not found." });
+  res.json({ job });
+});
+
+router.post("/generation/:jobId/retry", (req, res) => {
+  const job = retryGenerationJob(req.params.jobId, authenticatedId(req));
+  if (!job) return res.status(409).json({ error: "This job cannot be retried in its current state." });
+  res.json({ job });
+});
+
+router.get("/generation/:jobId/events", (req, res) => {
+  const userId = authenticatedId(req);
+  const owner = db.prepare("SELECT 1 AS yes FROM generation_jobs WHERE id=? AND owner_id=?").get(req.params.jobId, userId);
+  if (!owner) return res.status(404).end();
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders();
+  let cursor = Number(req.get("Last-Event-ID") ?? req.query.after ?? 0) || 0;
+  const send = () => {
+    const events = streamEvents(req.params.jobId, cursor);
+    for (const event of events) {
+      cursor = event.seq;
+      res.write("id: " + event.seq + "\n");
+      res.write("data: " + event.event + "\n\n");
+    }
+    if (!events.length) res.write(": keep-alive\n\n");
+  };
+  send();
+  const timer = setInterval(send, 1200);
+  req.on("close", () => clearInterval(timer));
+});
+
+router.get("/characters", (req, res) => {
+  const userId = authenticatedId(req);
+  const characters = db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl,c.kind,c.personality_json AS personality,c.created_at AS createdAt,(SELECT COUNT(*) FROM world_characters wc WHERE wc.character_id=c.id) AS worldCount FROM characters c WHERE c.owner_id=? ORDER BY c.created_at DESC")
+    .all(userId);
+  res.json({ characters: characters.map(item => ({ ...item, personality: JSON.parse(String((item as { personality: string }).personality)) })) });
+});
+
+router.post("/characters", (req, res) => {
+  const userId = authenticatedId(req);
+  const parsed = z.object({
+    name: z.string().trim().min(1).max(80),
+    username: z.string().trim().min(2).max(30).regex(/^[a-zA-Z0-9_.]+$/),
+    bio: z.string().max(280).default(""),
+    personality: z.string().max(1800).default(""),
+    avatarUrl: z.string().url().max(1000).optional()
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Check the character name, username and profile details." });
+  const id = newId();
+  const stamp = now();
+  db.prepare("INSERT INTO characters (id,owner_id,name,username,bio,avatar_url,kind,personality_json,created_at,updated_at) VALUES(?,?,?,?,?,?,'original',?,?,?)")
+    .run(id, userId, parsed.data.name, parsed.data.username, parsed.data.bio, parsed.data.avatarUrl ?? null, JSON.stringify({ description: parsed.data.personality, traits: [] }), stamp, stamp);
+  res.status(201).json({ id });
+});
+
+router.post("/worlds/:worldId/characters", (req, res) => {
+  const userId = authenticatedId(req);
+  const characterId = z.string().safeParse(req.body?.characterId);
+  if (!characterId.success) return res.status(400).json({ error: "Choose a character." });
+  const world = db.prepare("SELECT id FROM worlds WHERE id=? AND owner_id=?").get(req.params.worldId, userId);
+  const character = db.prepare("SELECT id FROM characters WHERE id=? AND owner_id=?").get(characterId.data, userId);
+  if (!world || !character) return res.status(404).json({ error: "World or character not found." });
+  db.prepare("INSERT OR IGNORE INTO world_characters (world_id,character_id,role,local_context_json,joined_at) VALUES(?,?,'member','{}',?)")
+    .run(req.params.worldId, characterId.data, now());
+  res.json({ added: true });
+});
+
+router.get("/conversations", (req, res) => {
+  const userId = authenticatedId(req);
+  const rows = db.prepare("SELECT c.id,c.title,c.kind,c.updated_at AS updatedAt,(SELECT content FROM messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS lastMessage,(SELECT created_at FROM messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS lastMessageAt FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id WHERE cm.actor_type='user' AND cm.actor_id=? ORDER BY COALESCE(lastMessageAt,c.updated_at) DESC")
+    .all(userId);
+  res.json({ conversations: rows });
+});
+
+router.post("/conversations", (req, res) => {
+  const userId = authenticatedId(req);
+  const parsed = z.object({ recipientUserId: z.string().optional(), characterId: z.string().optional(), worldId: z.string().optional(), title: z.string().max(80).optional() }).refine(v => Boolean(v.recipientUserId || v.characterId)).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Choose a person or character to message." });
+  const recipientType = parsed.data.characterId ? "character" : "user";
+  const recipientId = parsed.data.characterId ?? parsed.data.recipientUserId!;
+  if (recipientId === userId) return res.status(400).json({ error: "You cannot start a conversation with yourself." });
+  if (recipientType === "user" && !db.prepare("SELECT id FROM users WHERE id=?").get(recipientId)) return res.status(404).json({ error: "Account not found." });
+  if (recipientType === "character" && !db.prepare("SELECT id FROM characters WHERE id=? AND owner_id=?").get(recipientId, userId)) return res.status(404).json({ error: "Character not found." });
+  const id = newId();
+  const stamp = now();
+  db.transaction(() => {
+    db.prepare("INSERT INTO conversations (id,world_id,title,kind,created_at,updated_at) VALUES(?,?,?,?,?,?)")
+      .run(id, parsed.data.worldId ?? null, parsed.data.title ?? "", "direct", stamp, stamp);
+    db.prepare("INSERT INTO conversation_members (conversation_id,actor_type,actor_id,joined_at) VALUES(?,?,?,?)").run(id, "user", userId, stamp);
+    db.prepare("INSERT INTO conversation_members (conversation_id,actor_type,actor_id,joined_at) VALUES(?,?,?,?)").run(id, recipientType, recipientId, stamp);
+  })();
+  res.status(201).json({ id });
+});
+
+router.get("/conversations/:id/messages", (req, res) => {
+  const userId = authenticatedId(req);
+  const member = db.prepare("SELECT 1 AS yes FROM conversation_members WHERE conversation_id=? AND actor_type='user' AND actor_id=?").get(req.params.id, userId);
+  if (!member) return res.status(404).json({ error: "Conversation not found." });
+  const messages = db.prepare("SELECT m.id,m.sender_type AS senderType,m.sender_id AS senderId,m.content,m.shared_type AS sharedType,m.shared_id AS sharedId,m.created_at AS createdAt,CASE WHEN m.sender_type='user' THEN u.username ELSE ch.username END AS username,CASE WHEN m.sender_type='user' THEN u.display_name ELSE ch.name END AS displayName,CASE WHEN m.sender_type='user' THEN u.avatar_url ELSE ch.avatar_url END AS avatarUrl FROM messages m LEFT JOIN users u ON m.sender_type='user' AND u.id=m.sender_id LEFT JOIN characters ch ON m.sender_type='character' AND ch.id=m.sender_id WHERE m.conversation_id=? ORDER BY m.created_at ASC LIMIT 300")
+    .all(req.params.id);
+  res.json({ messages });
+});
+
+router.post("/conversations/:id/messages", (req, res) => {
+  const userId = authenticatedId(req);
+  const member = db.prepare("SELECT 1 AS yes FROM conversation_members WHERE conversation_id=? AND actor_type='user' AND actor_id=?").get(req.params.id, userId);
+  if (!member) return res.status(404).json({ error: "Conversation not found." });
+  const parsed = z.object({ content: z.string().trim().min(1).max(4000) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Messages must contain 1–4,000 characters." });
+  const id = newId();
+  const stamp = now();
+  db.prepare("INSERT INTO messages (id,conversation_id,sender_type,sender_id,content,created_at) VALUES(?,?,'user',?,?,?)")
+    .run(id, req.params.id, userId, parsed.data.content, stamp);
+  db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(stamp, req.params.id);
+  const world = db.prepare("SELECT world_id FROM conversations WHERE id=?").get(req.params.id) as { world_id: string | null };
+  recordEvent({ worldId: world.world_id, actorType: "user", actorId: userId, type: "dm.sent", entityId: id, visibility: "private" });
+  res.status(201).json({ id, createdAt: stamp });
+});
+
+router.get("/notifications", (req, res) => {
+  const notifications = db.prepare("SELECT id,kind,message,entity_id AS entityId,read_at AS readAt,created_at AS createdAt FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 80")
+    .all(authenticatedId(req));
+  res.json({ notifications });
+});
+
+router.get("/search", (req, res) => {
+  const userId = authenticatedId(req);
+  const query = boundedText(req.query.q, 80);
+  if (query.length < 2) return res.json({ users: [], characters: [], worlds: [], posts: [] });
+  const needle = "%" + query.replace(/[%_]/g, "") + "%";
+  const users = db.prepare("SELECT id,username,display_name AS displayName,avatar_url AS avatarUrl FROM users WHERE username LIKE ? OR display_name LIKE ? LIMIT 12").all(needle, needle);
+  const characters = db.prepare("SELECT id,name,username,bio,avatar_url AS avatarUrl FROM characters WHERE owner_id=? AND (name LIKE ? OR username LIKE ?) LIMIT 12").all(userId, needle, needle);
+  const worlds = db.prepare("SELECT id,name,description FROM worlds WHERE owner_id=? AND (name LIKE ? OR description LIKE ?) LIMIT 12").all(userId, needle, needle);
+  const posts = db.prepare("SELECT p.id,p.content,p.created_at AS createdAt,u.username FROM posts p JOIN users u ON u.id=p.owner_id WHERE (p.visibility='public' OR p.owner_id=?) AND p.content LIKE ? LIMIT 12").all(userId, needle);
+  res.json({ users, characters, worlds, posts });
+});
+
+router.get("/settings/ai/catalog", (_req, res) => res.json({ providers: providerCatalog }));
+router.get("/settings/ai/providers", (req, res) => res.json({ providers: listProviders(authenticatedId(req)) }));
+router.get("/settings/ai/usage", (req, res) => res.json({ usage: usageSummary(authenticatedId(req)) }));
+
+router.post("/settings/ai/providers/test", async (req, res) => {
+  const parsed = credentialsSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Check the provider, API key and model fields." });
+  try {
+    const result = await testProvider(parsed.data as ProviderInput);
+    return res.json(result);
+  } catch (error) {
+    return res.status(400).json({ error: error instanceof Error ? error.message : "Connection test failed." });
+  }
+});
+
+router.post("/settings/ai/providers", async (req, res) => {
+  const parsed = credentialsSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Check the provider, API key and model fields." });
+  try {
+    const provider = await saveProvider(authenticatedId(req), parsed.data as ProviderInput);
+    return res.status(201).json({ provider });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not save provider settings.";
+    return res.status(400).json({ error: message });
+  }
+});
+
+router.delete("/settings/ai/providers/:id", (req, res) => {
+  const deleted = deleteProvider(authenticatedId(req), req.params.id);
+  if (!deleted) return res.status(404).json({ error: "Provider configuration not found." });
+  res.json({ deleted: true });
+});
+
+router.get("/worlds/:id/clock", (req, res) => {
+  const world = db.prepare("SELECT day_number AS dayNumber,current_date AS currentDate,current_time AS currentTime,paused,time_scale AS timeScale FROM worlds WHERE id=? AND owner_id=?")
+    .get(req.params.id, authenticatedId(req));
+  if (!world) return res.status(404).json({ error: "World not found." });
+  res.json({ clock: world });
+});
+
+router.post("/worlds/:id/clock/:action", (req, res) => {
+  const userId = authenticatedId(req);
+  const world = db.prepare("SELECT id,day_number,current_date,current_time,paused FROM worlds WHERE id=? AND owner_id=?")
+    .get(req.params.id, userId) as { id: string; day_number: number; current_date: string; current_time: string; paused: number } | undefined;
+  if (!world) return res.status(404).json({ error: "World not found." });
+  const action = req.params.action;
+  if (action === "pause" || action === "resume") {
+    db.prepare("UPDATE worlds SET paused=?,updated_at=? WHERE id=?").run(action === "pause" ? 1 : 0, now(), world.id);
+  } else if (action === "advance") {
+    const date = new Date(world.current_date + "T" + world.current_time + ":00Z");
+    date.setHours(date.getHours() + 1);
+    db.prepare("UPDATE worlds SET day_number=?,current_date=?,current_time=?,updated_at=? WHERE id=?")
+      .run(world.day_number + (date.toISOString().slice(0, 10) !== world.current_date ? 1 : 0), date.toISOString().slice(0, 10), date.toISOString().slice(11, 16), now(), world.id);
+  } else return res.status(400).json({ error: "Unknown clock action." });
+  const updated = db.prepare("SELECT day_number AS dayNumber,current_date AS currentDate,current_time AS currentTime,paused FROM worlds WHERE id=?").get(world.id);
+  res.json({ clock: updated });
+});
