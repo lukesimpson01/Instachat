@@ -73,7 +73,9 @@ function buildSharedContext(userId:string,recent:SharedMessage[]) {
       const profile=db.prepare("SELECT username,display_name AS displayName,bio FROM users WHERE id=?").get(message.sharedId!) as {username:string;displayName:string;bio:string}|undefined;
       if(profile) blocks.push("A profile shared in this conversation: @"+profile.username+" ("+profile.displayName+"). Bio: "+profile.bio.slice(0,400)+".");
     } else if(message.sharedType==="character"){
-      const character=db.prepare("SELECT name,username,bio FROM characters WHERE id=? AND owner_id=?").get(message.sharedId!,userId) as {name:string;username:string;bio:string}|undefined;
+      const character=db.prepare(`SELECT c.name,c.username,c.bio FROM characters c WHERE c.id=? AND (c.owner_id=? OR EXISTS(
+        SELECT 1 FROM world_characters wc JOIN world_members wm ON wm.world_id=wc.world_id
+        WHERE wc.character_id=c.id AND wm.user_id=? AND wm.status='active'))`).get(message.sharedId!,userId,userId) as {name:string;username:string;bio:string}|undefined;
       if(character) blocks.push("A character profile shared in this conversation: "+character.name+" (@"+character.username+"). Bio: "+character.bio.slice(0,400)+".");
     } else if(message.sharedType==="story"){
       const story=db.prepare("SELECT content,expires_at AS expiresAt FROM stories WHERE id=?").get(message.sharedId!) as {content:string;expiresAt:string}|undefined;
