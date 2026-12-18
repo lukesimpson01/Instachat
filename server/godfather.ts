@@ -320,6 +320,7 @@ export async function runGodfatherReply(input:{conversationId:string;ownerId:str
     "{type:'edit_profile',targetUsername:'character username',name?:string,username?:string,bio?:string};",
     "{type:'influence_character',targetUsername:'character username',directive:'ongoing behavioural guidance',preferredTopics?:string[],sociability?:0-100,initiative?:0-100};",
     "{type:'set_relationship',actorUsername:'character username',targetUsername:'character username',friendship?:0-100,trust?:0-100,respect?:0-100,loyalty?:0-100,rivalry?:0-100};",
+    "{type:'set_user_relationship',actorUsername:'character username',friendship?:0-100,trust?:0-100,respect?:0-100,loyalty?:0-100,rivalry?:0-100};",
     "{type:'start_rumour',targetUsername:'character username',claim:'rumour text',spreaders:[{username:'character',post:'their natural post'}],targetResponse:'target character public response'};",
     "{type:'message_character',targetUsername:'character username',content:'direct message'};",
     "{type:'create_investigation',title:'title',targetName:'fictional target',targetProfile:'profile'};",
@@ -327,7 +328,7 @@ export async function runGodfatherReply(input:{conversationId:string;ownerId:str
     "All usernames in actions must belong to characters in the supplied world. Never change a registered user's account or operate external accounts, systems, websites or services.",
     "You may simulate a fictional account compromise only by making an in-world character post and setting hacked:true. Never attempt real credential access.",
     "A rumour is a fictional story event: do not present its claim to the owner as verified fact. Give the target an authentic chance to respond.",
-    "Only perform an action when requested or clearly implied. Prefer a few coherent actions over a large noisy burst. For simple questions, return actions: []."
+    "You can make characters feel positively or negatively about the user, or create rivalries between characters, by setting relationship values. Only perform an action when requested or clearly implied. Prefer a few coherent actions over a large noisy burst. For simple questions, return actions: []."
   ].join("\n");
   const personality=JSON.parse(godfather.personality||"{}") as {description?:string;traits?:string[]};
   const system=[
