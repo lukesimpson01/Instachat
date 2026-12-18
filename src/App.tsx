@@ -568,7 +568,17 @@ export default function App() {
   }
   async function sendSharedAccount(type:"profile"|"character",id:string,note:string) {
     if(!activeConversation)throw new Error("Choose a conversation first.");
-    await post("/conversations/"+activeConversation+"/share-content",{contentType:type,contentId:id,note:note.trim()||"Shared an account with you."});
+    const conversation=conversations.find(item=>item.id===activeConversation);
+    const isGodfather=Boolean(conversation?.title.toLowerCase().includes("godfather"));
+    if(isGodfather&&type==="character"){
+      const target=characters.find(item=>item.id===id);
+      await post("/conversations/"+activeConversation+"/messages",{
+        content:note.trim()||("Focus on this character: @"+(target?.username??id)),
+        targetType:"character",targetId:id
+      });
+    }else{
+      await post("/conversations/"+activeConversation+"/share-content",{contentType:type,contentId:id,note:note.trim()||"Shared an account with you."});
+    }
     const result=await api<{messages:Message[]}>("/conversations/"+activeConversation+"/messages");
     setMessages(result.messages);
     void loadSocial();
@@ -686,6 +696,7 @@ export default function App() {
       {page === "characters" && <CharactersPage characters={characters} onAdd={() => setShowCharacterForm(true)} onMessage={startConversation} onAvatar={uploadCharacterAvatar} />}
       {page === "messages" && <MessagesPage conversations={conversations} activeId={activeConversation} onSelect={setActiveConversation}
         messages={messages} draft={messageDraft} setDraft={setMessageDraft} onSend={sendMessage} onShareAccount={sendSharedAccount} onError={notify}
+        isGodfatherConversation={Boolean(conversations.find(item=>item.id===activeConversation)?.title.toLowerCase().includes("godfather"))}
         characters={characters} onStart={startConversation} onOpenShared={openSharedContent} />}
       {page === "groups" && <GroupChatsPage worlds={worlds} characters={characters} onOpen={id => { setActiveConversation(id); setPage("messages"); }} notify={notify} />}
       {page === "simulation" && <SimulationSettingsPage worlds={worlds} notify={notify} />}
@@ -986,10 +997,10 @@ function CharactersPage({ characters, onAdd, onMessage, onAvatar }: {
   </div>;
 }
 
-function MessagesPage({ conversations, activeId, onSelect, messages, draft, setDraft, onSend, onShareAccount, onError, characters, onStart, onOpenShared }: {
+function MessagesPage({ conversations, activeId, onSelect, messages, draft, setDraft, onSend, onShareAccount, onError, isGodfatherConversation, characters, onStart, onOpenShared }: {
   conversations: Conversation[]; activeId: string | null; onSelect: (id: string) => void; messages: Message[];
   draft: string; setDraft: (v: string) => void; onSend: (e: FormEvent) => void;
-  onShareAccount:(type:"profile"|"character",id:string,note:string)=>Promise<void>;onError:(message:string)=>void;
+  onShareAccount:(type:"profile"|"character",id:string,note:string)=>Promise<void>;onError:(message:string)=>void;isGodfatherConversation:boolean;
   characters: Character[]; onStart: (id: string, title: string) => void; onOpenShared: (type: string, id: string) => void;
 }) {
   const [mentionResults,setMentionResults]=useState<Array<{id:string;type:"profile"|"character";name:string;username:string;avatarUrl:string|null;subtitle:string}>>([]);
@@ -1010,15 +1021,15 @@ function MessagesPage({ conversations, activeId, onSelect, messages, draft, setD
         .then(result=>{
           if(!alive)return;
           const values=[
-            ...result.users.map(item=>({id:String(item.id),type:"profile" as const,name:String(item.displayName||item.username),username:String(item.username),avatarUrl:item.avatarUrl?String(item.avatarUrl):null,subtitle:"Account"})),
-            ...result.characters.map(item=>({id:String(item.id),type:"character" as const,name:String(item.name||item.username),username:String(item.username),avatarUrl:item.avatarUrl?String(item.avatarUrl):null,subtitle:"Character"}))
+            ...(!isGodfatherConversation?result.users.map(item=>({id:String(item.id),type:"profile" as const,name:String(item.displayName||item.username),username:String(item.username),avatarUrl:item.avatarUrl?String(item.avatarUrl):null,subtitle:"Account"})):[]),
+            ...result.characters.map(item=>({id:String(item.id),type:"character" as const,name:String(item.name||item.username),username:String(item.username),avatarUrl:item.avatarUrl?String(item.avatarUrl):null,subtitle:String(item.role==="stranger"?"Stranger":"Character")}))
           ];
           setMentionResults(values.slice(0,8));
         }).catch(()=>{if(alive)setMentionResults([]);})
         .finally(()=>{if(alive)setSearching(false);});
     },170);
     return()=>{alive=false;window.clearTimeout(timeout);};
-  },[draft,selectedMention,characters]);
+  },[draft,selectedMention,characters,isGodfatherConversation]);
   function chooseMention(item:{id:string;type:"profile"|"character";name:string;username:string}) {
     const next=draft.replace(/(?:^|\s)@([a-zA-Z0-9_.]{0,30})$/,(match)=>match.slice(0,match.lastIndexOf("@"))+"@"+item.username+" ");
     setDraft(next);
@@ -1080,7 +1091,7 @@ function MessagesPage({ conversations, activeId, onSelect, messages, draft, setD
           </div>)}
         </div>
         <form className="message-composer-wrap" onSubmit={submit}>
-          {selectedMention&&<div className="mention-attachment"><Avatar name={selectedMention.name} size="sm"/><span>Sharing <strong>@{selectedMention.username}</strong></span><button type="button" onClick={()=>setSelectedMention(null)} aria-label="Remove account"><X size={14}/></button></div>}
+          {selectedMention&&<div className="mention-attachment"><Avatar name={selectedMention.name} size="sm"/><span>{isGodfatherConversation?"Targeting":"Sharing"} <strong>@{selectedMention.username}</strong></span><button type="button" onClick={()=>setSelectedMention(null)} aria-label="Remove account"><X size={14}/></button></div>}
           {mentionQuery!==null&&<div className="mention-suggestions">
             <div className="mention-suggestions-title">{mentionQuery?"Matching accounts":"Suggested characters"}</div>
             {mentionResults.map(item=><button type="button" key={item.type+":"+item.id} onClick={()=>chooseMention(item)}>
@@ -1091,7 +1102,7 @@ function MessagesPage({ conversations, activeId, onSelect, messages, draft, setD
           </div>}
           <div className="message-composer">
             <button type="button" className="composer-mention-button" title="Mention an account" onClick={()=>{setDraft(draft+(draft.endsWith(" ")||!draft?"":" ")+"@");composerRef.current?.focus();}}>@</button>
-            <input ref={composerRef} value={draft} onChange={event=>{setDraft(event.target.value);if(selectedMention&&!event.target.value.includes("@"+selectedMention.username))setSelectedMention(null);}} maxLength={4000} placeholder="Message… Use @ to share an account"/>
+            <input ref={composerRef} value={draft} onChange={event=>{setDraft(event.target.value);if(selectedMention&&!event.target.value.includes("@"+selectedMention.username))setSelectedMention(null);}} maxLength={4000} placeholder={isGodfatherConversation?"Message Godfather… Use @ to target a character":"Message… Use @ to share an account"}/>
             <button className="primary-button" disabled={!draft.trim()}><Send size={17}/></button>
           </div>
         </form>
