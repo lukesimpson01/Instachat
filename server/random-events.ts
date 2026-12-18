@@ -40,13 +40,13 @@ export async function runRandomWorldEvent(world:WorldEventContext){
     {role:"system",content:[
       "You are the generative event director of a persistent fictional social-media world.",
       "Create one surprising but coherent event based on cast personalities, relationships and recent events. Avoid repeating recent events.",
-      "Choose: viral_post, argument, new_stranger, public_profile, or world_news.",
+      "Choose: viral_post, argument, new_stranger, public_profile, profile_visit, or world_news.",
       "Return JSON only with type,title,summary and relevant fields: authorUsername,secondUsername,postText,replyText,targetUsername,headline,body,newCharacter.",
       "newCharacter must include name,username,bio,personality,traits. Use real-looking but fictional names and usernames.",
       "For argument choose two existing fictional characters and write a starter post plus a natural reply comment.",
       "For viral_post create a strong discussion hook and give it viral metadata.",
       "For public_profile bring an existing stranger or a newly generated person into the recurring cast.",
-      "For world_news create a fictional headline and body that characters may discuss.",
+      "For profile_visit, choose 1–3 existing stranger characters or introduce a new visitor; these fictional characters discover the user's profile and become eligible to react to later public posts. For world_news create a fictional headline and body that characters may discuss.",
       "Never use real private data, never imply actions on real social accounts, and never report fictional rumours as verified real-world facts.",
       "Keep the event compact, natural and consistent with the world."
     ].join("\n")},
@@ -111,6 +111,22 @@ export async function runRandomWorldEvent(world:WorldEventContext){
     const target=castByUsername(String(event.targetUsername??""))??createStranger();
     promoteCharacter(world.id,target.id,world.ownerId,"their profile gained sudden attention after '"+title+"'");
     entityId=publish(target,String(event.postText??summary),true);
+  }else if(type==="profile_visit"){
+    const requested=Array.isArray(event.visitorUsernames)?event.visitorUsernames.map(String):[];
+    const visitors:CastRow[]=[];
+    for(const username of requested.slice(0,3)){
+      const match=castByUsername(username);
+      if(match)visitors.push(match);
+    }
+    if(!visitors.length)visitors.push(createStranger());
+    for(const visitor of visitors){
+      const existing=db.prepare("SELECT 1 FROM profile_views WHERE target_user_id=? AND world_id=? AND viewer_type='character' AND viewer_id=?")
+        .get(world.ownerId,world.id,visitor.id);
+      if(existing)continue;
+      db.prepare("INSERT INTO profile_views (target_user_id,world_id,viewer_type,viewer_id,first_viewed_at,last_viewed_at) VALUES(?,?,'character',?,?,?)")
+        .run(world.ownerId,world.id,visitor.id,stamp,stamp);
+      storeMemory({characterId:visitor.id,worldId:world.id,summary:"I discovered the owner's profile and started paying attention to their public posts.",memoryType:"profile_visit",sourceType:"world_event",sourceId:randomEventId,importance:.5,privacyScope:"world"});
+    }
   }else{
     const author=castByUsername(String(event.authorUsername??""))??cast.find(item=>item.role==="main")??cast[0];
     if(author)entityId=publish(author,String(event.body??event.postText??(String(event.headline??title)+": "+summary)),type==="viral_post");
