@@ -1,9 +1,9 @@
-import { mkdir,readFile,writeFile } from "node:fs/promises";
+import { mkdir,writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { db,now } from "./db.js";
 
 type CharacterIdentity={name:string;username:string;bio:string;personality:string;socialLinks:string};
-function soulPath(ownerId:string,worldId:string,characterId:string){
+function soulPath(_ownerId:string,worldId:string,characterId:string){
   return resolve(process.env.DATA_DIR??"./data","worlds",worldId,"characters",characterId,"soul.md");
 }
 function safeJson(value:string):Record<string,unknown>{
