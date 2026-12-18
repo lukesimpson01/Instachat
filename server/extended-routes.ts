@@ -365,14 +365,15 @@ extendedRouter.post("/world-session/enter",(req,res)=>{
   const stamp=now();
   db.prepare("INSERT INTO user_world_sessions (user_id,world_id,entered_at,updated_at) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET world_id=excluded.world_id,entered_at=excluded.entered_at,updated_at=excluded.updated_at")
     .run(userId,parsed.data.worldId,stamp,stamp);
-  const godfather=ensureGodfatherForWorld(userId,parsed.data.worldId);
+  const worldOwner=db.prepare("SELECT owner_id AS ownerId FROM worlds WHERE id=?").get(parsed.data.worldId) as {ownerId:string};
+  const godfather=ensureGodfatherForWorld(worldOwner.ownerId,parsed.data.worldId);
   const conversationId=sendGodfatherIntro(userId,parsed.data.worldId,godfather);
   const world=db.prepare(`SELECT id,name,description,day_number AS dayNumber,"current_date" AS currentDate,"current_time" AS currentTime,paused FROM worlds WHERE id=?`).get(parsed.data.worldId);
   const characters=db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl,wc.role FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,c.name")
     .all(parsed.data.worldId) as Array<{id:string;name:string;username:string;bio:string;avatarUrl:string|null;role:string}>;
   db.transaction(()=>{
     for(const character of characters){
-      ensureCharacterSoul(parsed.data.worldId,character.id,db.prepare("SELECT owner_id AS ownerId FROM worlds WHERE id=?").get(parsed.data.worldId)?.ownerId as string|undefined);
+      ensureCharacterSoul(parsed.data.worldId,character.id,worldOwner.ownerId);
       if(character.role==="main"){
         db.prepare("INSERT INTO profile_views (target_user_id,world_id,viewer_type,viewer_id,first_viewed_at,last_viewed_at) VALUES(?,?,'character',?,?,?) ON CONFLICT(target_user_id,world_id,viewer_type,viewer_id) DO UPDATE SET last_viewed_at=excluded.last_viewed_at")
           .run(userId,parsed.data.worldId,character.id,stamp,stamp);
