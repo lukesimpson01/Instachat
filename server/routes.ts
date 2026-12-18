@@ -192,6 +192,28 @@ router.post("/stories", (req, res) => {
   res.status(201).json({ id, expiresAt: expiry });
 });
 
+router.post("/stories/:id/view",(req,res)=>{
+  const userId=authenticatedId(req);
+  const story=db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId,audience,expires_at AS expiresAt FROM stories WHERE id=?").get(req.params.id) as {id:string;ownerId:string;worldId:string|null;audience:string;expiresAt:string}|undefined;
+  if(!story||story.expiresAt<=now()) return res.status(404).json({error:"Story not found."});
+  if(story.audience==="private"&&story.ownerId!==userId) return res.status(404).json({error:"Story not found."});
+  if(story.audience==="followers"&&story.ownerId!==userId&&!db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(userId,story.ownerId)) return res.status(404).json({error:"Story not found."});
+  if(story.worldId&&!isWorldMember(story.worldId,userId)) return res.status(404).json({error:"Story not found."});
+  db.prepare("INSERT OR IGNORE INTO story_views (story_id,viewer_type,viewer_id,viewed_at) VALUES(?,'user',?,?)").run(story.id,userId,now());
+  res.json({viewed:true});
+});
+router.post("/stories/:id/react",(req,res)=>{
+  const userId=authenticatedId(req);
+  const parsed=z.object({reaction:z.enum(["like","love","laugh","wow"])}).safeParse(req.body);
+  if(!parsed.success) return res.status(400).json({error:"Choose a supported reaction."});
+  const story=db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId,audience,expires_at AS expiresAt FROM stories WHERE id=?").get(req.params.id) as {id:string;ownerId:string;worldId:string|null;audience:string;expiresAt:string}|undefined;
+  if(!story||story.expiresAt<=now()||(story.audience==="private"&&story.ownerId!==userId)||(story.audience==="followers"&&story.ownerId!==userId&&!db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(userId,story.ownerId))||(story.worldId&&!isWorldMember(story.worldId,userId))) return res.status(404).json({error:"Story not found."});
+  db.prepare("INSERT OR REPLACE INTO story_reactions (story_id,actor_type,actor_id,reaction,created_at) VALUES(?,'user',?,?,?)").run(story.id,userId,parsed.data.reaction,now());
+  if(story.ownerId!==userId) db.prepare("INSERT INTO notifications (id,user_id,actor_type,actor_id,kind,entity_id,message,world_id,created_at) VALUES(?,?,'user',?,'story_reaction',?,?,?,?)")
+    .run(newId(),story.ownerId,userId,story.id,"Someone reacted to your story.",story.worldId,now());
+  res.json({reacted:true,reaction:parsed.data.reaction});
+});
+
 router.get("/worlds", (req, res) => {
   const userId=authenticatedId(req);
   const rows = db.prepare('SELECT w.id,w.name,w.description,w.day_number AS dayNumber,w."current_date" AS currentDate,w."current_time" AS currentTime,w.paused,w.created_at AS createdAt,(SELECT COUNT(*) FROM world_characters wc WHERE wc.world_id=w.id) AS characterCount FROM worlds w WHERE w.owner_id=? OR EXISTS(SELECT 1 FROM world_members wm WHERE wm.world_id=w.id AND wm.user_id=? AND wm.status=\'active\') ORDER BY w.updated_at DESC')
@@ -388,7 +410,7 @@ router.post("/conversations/:id/messages", (req, res) => {
   db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(stamp, req.params.id);
   const world = db.prepare("SELECT world_id,kind FROM conversations WHERE id=?").get(req.params.id) as { world_id: string | null;kind:string };
   recordEvent({ worldId: world.world_id, actorType: "user", actorId: userId, type: "dm.sent", entityId: id, visibility: "private" });
-  if(world.kind==="group") enqueueJob("group_chat_burst",{conversationId:req.params.id},"group-burst-user:"+id);
+  if(world.kind==="group") enqueueJob("group_chat_burst",{conversationId:req.params.id,force:true},"group-burst-user:"+id);
   else enqueueCharacterReply(req.params.id, userId);
   res.status(201).json({ id, createdAt: stamp });
 });

@@ -509,3 +509,7 @@ a { color: inherit; text-decoration: none; }
 .routing-row select,.routing-row input { min-width:0; width:100%; min-height:34px; padding:7px 8px; border:1px solid var(--border-strong); border-radius:6px; background:#fff; font-size:10px; }
 .routing-row input::placeholder { color:var(--text-tertiary); }
 @media(max-width:760px) { .routing-row { grid-template-columns:1fr; gap:6px; } }
+
+.story-viewer-actions { display:flex; justify-content:center; padding:0 0 8px; }
+.story-react-button { display:inline-flex; align-items:center; gap:7px; padding:8px 14px; border:1px solid rgba(255,255,255,.55); border-radius:999px; color:#fff; background:rgba(255,255,255,.12); font-size:12px; }
+.story-react-button:hover { background:rgba(255,255,255,.22); }

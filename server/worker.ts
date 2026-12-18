@@ -7,16 +7,18 @@ import { db, now } from "./db.js";
 let active=false;
 let timer:NodeJS.Timeout|undefined;
 
-async function advanceWorldSimulation(worldId:string) {
+async function advanceWorldSimulation(worldId:string,tickKey:string) {
   const world=db.prepare("SELECT owner_id AS ownerId,paused,time_scale AS timeScale FROM worlds WHERE id=?").get(worldId) as {
     ownerId:string;paused:number;timeScale:number;
   }|undefined;
   if(!world||world.paused) return;
+  const claimed=db.prepare("INSERT OR IGNORE INTO world_tick_records (world_id,tick_key,created_at) VALUES(?,?,?)").run(worldId,tickKey,now()).changes;
+  if(!claimed) return;
   const settings=db.prepare("SELECT settings_json AS settings FROM world_settings WHERE world_id=?").get(worldId) as {settings:string}|undefined;
   const config=settings?JSON.parse(settings.settings) as {clockEnabled?:boolean;realMinutesPerGameHour?:number}:{};
   if(config.clockEnabled===false) return;
   const realMinutesPerGameHour=Math.max(1,Math.min(1440,Number(config.realMinutesPerGameHour??60)));
-  const gameMinutes=Math.max(1,Math.min(60,60/realMinutesPerGameHour*world.timeScale));
+  const gameMinutes=Math.max(.25,Math.min(60,60/realMinutesPerGameHour*world.timeScale));
   const previous=db.prepare('SELECT "current_date" AS date,"current_time" AS time,day_number AS dayNumber FROM worlds WHERE id=?').get(worldId) as {
     date:string;time:string;dayNumber:number;
   }|undefined;
@@ -49,10 +51,10 @@ async function runOne() {
       if(eventId) await processSocialEvent(eventId);
     } else if(job.type==="group_chat_burst") {
       const conversationId=String(job.payload.conversationId??"");
-      if(conversationId) await runGroupChatBurst(conversationId);
+      if(conversationId) await runGroupChatBurst(conversationId,Boolean(job.payload.force));
     } else if(job.type==="world_tick") {
       const worldId=String(job.payload.worldId??"");
-      if(worldId) { await advanceWorldSimulation(worldId); await runAutonomousWorldTick(worldId); }
+      if(worldId) { await advanceWorldSimulation(worldId,String(job.payload.tickKey??Math.floor(Date.now()/60000))); await runAutonomousWorldTick(worldId); }
     } else if(job.type==="memory_consolidation") {
       await consolidateRecentMemories(String(job.payload.worldId??""));
     }
@@ -69,7 +71,7 @@ function discoverNewWork() {
   for(const event of pending) enqueueJob("social_event",{eventId:event.id},"social-event:"+event.id);
   const bucket=Math.floor(Date.now()/60000);
   const worlds=db.prepare("SELECT id FROM worlds WHERE paused=0").all() as Array<{id:string}>;
-  for(const world of worlds) enqueueJob("world_tick",{worldId:world.id},"world-tick:"+world.id+":"+bucket);
+  for(const world of worlds) enqueueJob("world_tick",{worldId:world.id,tickKey:String(bucket)},"world-tick:"+world.id+":"+bucket);
   const groups=db.prepare(`SELECT g.conversation_id AS conversationId FROM group_chat_settings g
     JOIN conversations c ON c.id=g.conversation_id
     WHERE g.autonomous=1 AND g.paused=0 AND g.next_run_at IS NOT NULL AND g.next_run_at<=?

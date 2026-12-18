@@ -605,7 +605,8 @@ export default function App() {
     </Modal>}
 
     {storyIndex !== null && stories[storyIndex] && <StoryViewer story={stories[storyIndex]} onClose={() => setStoryIndex(null)}
-      onPrevious={() => setStoryIndex(Math.max(0, storyIndex - 1))} onNext={() => setStoryIndex(Math.min(stories.length - 1, storyIndex + 1))} />}
+      onPrevious={() => setStoryIndex(Math.max(0, storyIndex - 1))} onNext={() => setStoryIndex(Math.min(stories.length - 1, storyIndex + 1))}
+      onReact={async reaction=>{try{await post("/stories/"+stories[storyIndex].id+"/react",{reaction});notify("Story reaction sent.");}catch(err){notify(err instanceof Error?err.message:"Could not react to story.");}}} />}
 
     {showAccountSwitcher && <Modal title="Switch account" onClose={() => setShowAccountSwitcher(false)}>
       <div className="account-row"><Avatar src={user.avatar_url} name={user.display_name} /><div><strong>{user.display_name}</strong><span>@{user.username}</span></div><CheckCircle2 className="brand-icon" size={18} /></div>
@@ -1051,7 +1052,10 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   </div>;
 }
 
-function StoryViewer({ story, onClose, onPrevious, onNext }: { story: Story; onClose: () => void; onPrevious: () => void; onNext: () => void }) {
+function StoryViewer({ story, onClose, onPrevious, onNext, onReact }: {
+  story:Story;onClose:()=>void;onPrevious:()=>void;onNext:()=>void;onReact:(reaction:string)=>void;
+}) {
+  useEffect(()=>{void post("/stories/"+story.id+"/view",{}).catch(()=>undefined);},[story.id]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); if (e.key === "ArrowLeft") onPrevious(); if (e.key === "ArrowRight") onNext(); };
     window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
@@ -1062,6 +1066,7 @@ function StoryViewer({ story, onClose, onPrevious, onNext }: { story: Story; onC
     <div className="story-canvas" style={{ background: story.background || "#1877F2" }}>
       <div className="story-progress"><span /></div><div className="story-viewer-head"><Avatar src={story.avatarUrl} name={story.displayName} size="sm" /><strong>{story.username}</strong><span>{timeAgo(story.createdAt)}</span><button onClick={onClose}><X size={17} /></button></div>
       <div className="story-viewer-copy">{story.content}</div>
+      <div className="story-viewer-actions"><button className="story-react-button" onClick={()=>onReact("like")}><Heart size={19}/> Like</button></div>
     </div>
     <button className="story-arrow next" onClick={onNext}><ArrowRight size={24} /></button>
   </motion.div>;

@@ -75,7 +75,7 @@ extendedRouter.post("/worlds/:id/simulate",(req,res)=>{
   const events=db.prepare("SELECT id FROM social_events WHERE world_id=? AND processing_status IN ('queued','blocked') ORDER BY created_at ASC LIMIT 100").all(req.params.id) as Array<{id:string}>;
   db.prepare("UPDATE social_events SET processing_status='queued' WHERE world_id=? AND processing_status='blocked'").run(req.params.id);
   for(const event of events) enqueueJob("social_event",{eventId:event.id},"manual-social-event:"+event.id+":"+Date.now());
-  const job=enqueueJob("world_tick",{worldId:req.params.id},"manual-world-tick:"+req.params.id+":"+Date.now());
+  const job=enqueueJob("world_tick",{worldId:req.params.id,tickKey:String(Math.floor(Date.now()/60000))},"manual-world-tick:"+req.params.id+":"+Date.now());
   res.status(202).json({queuedEvents:events.length,worldTickQueued:Boolean(job)});
 });
 
@@ -199,7 +199,7 @@ extendedRouter.post("/group-chats",(req,res)=>{
   const unique=[...new Set(parsed.data.characterIds)];
   if(unique.length<2) return res.status(400).json({error:"A group needs at least two different characters."});
   const placeholders=unique.map(()=>"?").join(",");
-  const chars=db.prepare(`SELECT c.id FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? AND c.id IN (\${placeholders})`).all(parsed.data.worldId,...unique) as Array<{id:string}>;
+  const chars=db.prepare(`SELECT c.id FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? AND c.id IN (${placeholders})`).all(parsed.data.worldId,...unique) as Array<{id:string}>;
   if(chars.length!==unique.length) return res.status(400).json({error:"Every character must be a member of this world."});
   const id=newId(),stamp=now();
   db.transaction(()=>{
@@ -251,7 +251,7 @@ extendedRouter.post("/group-chats/:id/messages",(req,res)=>{
   const id=newId(),stamp=now();
   db.prepare("INSERT INTO messages (id,conversation_id,sender_type,sender_id,content,created_at) VALUES(?,?,'user',?,?,?)").run(id,req.params.id,userId,parsed.data.content,stamp);
   db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(stamp,req.params.id);
-  enqueueJob("group_chat_burst",{conversationId:req.params.id},"group-burst-msg:"+id);
+  enqueueJob("group_chat_burst",{conversationId:req.params.id,force:true},"group-burst-msg:"+id);
   res.status(201).json({id,createdAt:stamp});
 });
 

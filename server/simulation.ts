@@ -61,6 +61,8 @@ async function createAutonomousPost(input:{
       .run(id,input.ownerId,input.worldId,content,stamp,stamp,input.character.id);
     db.prepare("UPDATE character_autonomy SET last_post_at=?,updated_at=? WHERE world_id=? AND character_id=?")
       .run(stamp,stamp,input.worldId,input.character.id);
+    db.prepare("INSERT INTO character_social_actions (id,event_id,world_id,character_id,action_type,target_type,target_id,content,idempotency_key,created_at) VALUES(?,NULL,?,?,'post','user',?,?,?,?)")
+      .run(newId(),input.worldId,input.character.id,input.ownerId,content,"autonomous-post:"+id,stamp);
     storeMemory({
       characterId:input.character.id,worldId:input.worldId,summary:"I posted publicly: "+content,
       memoryType:"public_post",sourceType:"post",sourceId:id,importance:.42,privacyScope:"world"
@@ -119,6 +121,8 @@ async function createProactiveDM(input:{ownerId:string;worldId:string;character:
     });
     db.prepare("UPDATE character_autonomy SET last_proactive_at=?,updated_at=? WHERE world_id=? AND character_id=?")
       .run(stamp,stamp,input.worldId,input.character.id);
+    db.prepare("INSERT INTO character_social_actions (id,event_id,world_id,character_id,action_type,target_type,target_id,content,idempotency_key,created_at) VALUES(?,NULL,?,?,'dm','user',?,?,?,?)")
+      .run(newId(),input.worldId,input.character.id,input.ownerId,text,"autonomous-dm:"+messageId,stamp);
     awardExperience({actorType:"character",actorId:input.character.id,worldId:input.worldId,sourceType:"proactive_dm",sourceId:messageId,amount:2});
   })();
   return true;
@@ -130,10 +134,16 @@ export async function runAutonomousWorldTick(worldId:string) {
   }|undefined;
   if(!world) return {posts:0,messages:0};
   const row=db.prepare("SELECT settings_json AS settings FROM world_settings WHERE world_id=?").get(worldId) as {settings:string}|undefined;
-  const settings=row?JSON.parse(row.settings) as {autonomyEnabled?:boolean;socialFrequency?:string;proactiveDMs?:boolean}:{};
+  const settings=row?JSON.parse(row.settings) as {autonomyEnabled?:boolean;socialFrequency?:string;proactiveDMs?:boolean;quietHoursStart?:string|null;quietHoursEnd?:string|null}:{};
   const userSettingsRow=db.prepare("SELECT settings_json AS settings FROM user_simulation_settings WHERE user_id=?").get(world.ownerId) as {settings:string}|undefined;
-  const userSettings=userSettingsRow?JSON.parse(userSettingsRow.settings) as {autonomyEnabled?:boolean;socialFrequency?:string;proactiveDMs?:boolean;proactiveDMFrequency?:string}:{};
+  const userSettings=userSettingsRow?JSON.parse(userSettingsRow.settings) as {autonomyEnabled?:boolean;socialFrequency?:string;proactiveDMs?:boolean;proactiveDMFrequency?:string;quietHoursStart?:string|null;quietHoursEnd?:string|null}:{};
   if(settings.autonomyEnabled===false||userSettings.autonomyEnabled===false) return {posts:0,messages:0};
+  const quietStart=settings.quietHoursStart??userSettings.quietHoursStart??null;
+  const quietEnd=settings.quietHoursEnd??userSettings.quietHoursEnd??null;
+  if(isWithinQuietHours(quietStart,quietEnd)) return {posts:0,messages:0};
+  const maxActions=Math.max(1,Math.min(500,Number(process.env.MAX_AUTONOMOUS_ACTIONS_PER_HOUR??24)));
+  let actionCount=(db.prepare("SELECT COUNT(*) AS count FROM character_social_actions WHERE world_id=? AND created_at>=?").get(worldId,new Date(Date.now()-3600000).toISOString()) as {count:number}).count;
+  if(actionCount>=maxActions) return {posts:0,messages:0};
   const characters=db.prepare(`SELECT c.id,c.name,c.username,c.bio,c.personality_json AS personality,
     COALESCE(a.sociability,50) AS sociability,COALESCE(a.initiative,45) AS initiative,
     COALESCE(a.posting_frequency,25) AS postingFrequency,COALESCE(a.messaging_frequency,30) AS messagingFrequency,
@@ -146,6 +156,7 @@ export async function runAutonomousWorldTick(worldId:string) {
   const globalFrequency=String(settings.socialFrequency??userSettings.socialFrequency??"balanced");
   let posts=0,messages=0;
   for(const rowCharacter of characters) {
+    if(actionCount>=maxActions) break;
     if(!rowCharacter.enabled||isWithinQuietHours(rowCharacter.quietStart,rowCharacter.quietEnd)) continue;
     const character:WorldCharacter={
       id:rowCharacter.id,name:rowCharacter.name,username:rowCharacter.username,bio:rowCharacter.bio,
@@ -155,12 +166,12 @@ export async function runAutonomousWorldTick(worldId:string) {
       lastProactiveAt:rowCharacter.lastProactiveAt,enabled:rowCharacter.enabled
     };
     if(elapsedHours(character.lastPostAt)>=postingInterval(character.postingFrequency,globalFrequency)) {
-      if(await createAutonomousPost({ownerId:world.ownerId,worldId,character,worldName:world.name,worldDescription:world.description})) posts++;
+      if(await createAutonomousPost({ownerId:world.ownerId,worldId,character,worldName:world.name,worldDescription:world.description})) { posts++; actionCount++; }
     }
     const dmEnabled=settings.proactiveDMs!==false&&userSettings.proactiveDMs!==false&&character.initiative>=35;
     const dmFrequency=String(userSettings.proactiveDMFrequency??"balanced");
     if(dmEnabled&&elapsedHours(character.lastProactiveAt)>=messagingInterval(character.messagingFrequency,dmFrequency)) {
-      if(await createProactiveDM({ownerId:world.ownerId,worldId,character,worldName:world.name})) messages++;
+      if(await createProactiveDM({ownerId:world.ownerId,worldId,character,worldName:world.name})) { messages++; actionCount++; }
     }
     if(posts>=2||messages>=1) break;
   }

@@ -230,6 +230,12 @@ db.exec(`
     created_at TEXT NOT NULL,
     UNIQUE(actor_type,actor_id,source_type,source_id)
   );
+  CREATE TABLE IF NOT EXISTS world_tick_records (
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    tick_key TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(world_id,tick_key)
+  );
   CREATE TABLE IF NOT EXISTS world_milestones (
     id TEXT PRIMARY KEY,
     world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,

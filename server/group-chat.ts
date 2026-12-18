@@ -27,7 +27,7 @@ function pickSpeaker(characters:GroupCharacter[],lastMessage:string,lastSpeaker:
   })[0];
 }
 
-export async function runGroupChatBurst(conversationId:string) {
+export async function runGroupChatBurst(conversationId:string,force=false) {
   if(activeGroups.has(conversationId)) return;
   activeGroups.add(conversationId);
   try {
@@ -38,7 +38,7 @@ export async function runGroupChatBurst(conversationId:string) {
         ownerId:string;context:string;autonomous:number;pace:string;maxMessages:number;
         participationMode:string;paused:number;worldId:string|null;
       }|undefined;
-    if(!settings||settings.paused||!settings.autonomous||!settings.worldId) return;
+    if(!settings||(!force&&(settings.paused||!settings.autonomous))||!settings.worldId) return;
     const members=db.prepare(`SELECT c.id,c.owner_id AS ownerId,c.name,c.username,c.bio,c.personality_json AS personality,
       COALESCE(a.sociability,50) AS sociability,COALESCE(a.initiative,45) AS initiative,
       (SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id=? AND m.sender_type='character' AND m.sender_id=c.id) AS lastSpoke

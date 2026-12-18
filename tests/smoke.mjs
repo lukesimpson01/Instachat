@@ -110,12 +110,15 @@ try {
   const comments = await call("/api/posts/" + post.id + "/comments");
   if (comments.comments?.length !== 1) throw new Error("Comment did not persist.");
 
-  await call("/api/stories", {
+  const story = await call("/api/stories", {
     method: "POST",
     body: { content: "Smoke test story.", background: "#1877F2", audience: "public" }
   });
   const stories = await call("/api/stories");
   if (!stories.stories?.length) throw new Error("Story did not persist.");
+  await call("/api/stories/" + story.id + "/view", { method: "POST", body: {} });
+  const storyReaction = await call("/api/stories/" + story.id + "/react", { method: "POST", body: { reaction: "like" } });
+  if (!storyReaction.reacted) throw new Error("Story reaction did not persist.");
 
   const world = await call("/api/worlds", {
     method: "POST",
