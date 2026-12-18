@@ -42,6 +42,8 @@ function characterInWorld(worldId:string,username:string):CharacterRecord|undefi
     .get(worldId,clean,clean) as CharacterRecord|undefined;
 }
 function recordPost(input:{ownerId:string;worldId:string;character:CharacterRecord;content:string;hacked?:boolean}) {
+  const moderation=db.prepare("SELECT status FROM character_moderation WHERE world_id=? AND character_id=?").get(input.worldId,input.character.id) as {status:string}|undefined;
+  if(moderation?.status==="muted")throw new Error("@"+input.character.username+" is muted and cannot publish publicly.");
   const id=newId(),stamp=now(),eventId=newId();
   db.transaction(()=>{
     db.prepare("INSERT INTO posts (id,owner_id,world_id,content,visibility,created_at,updated_at,actor_type,actor_id,hacked) VALUES(?,?,?,?,'public',?,?,'character',?,?)")
