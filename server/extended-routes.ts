@@ -584,6 +584,7 @@ extendedRouter.delete("/assets/:id",async(req,res)=>{
   db.prepare("DELETE FROM assets WHERE id=? AND owner_id=?").run(req.params.id,userId);
   db.prepare("UPDATE users SET avatar_url=NULL,updated_at=? WHERE id=? AND avatar_url=?").run(now(),userId,"/uploads/"+asset.storageKey);
   db.prepare("UPDATE characters SET avatar_url=NULL,updated_at=? WHERE owner_id=? AND avatar_url=?").run(now(),userId,"/uploads/"+asset.storageKey);
+  db.prepare("UPDATE posts SET media_url=NULL,updated_at=? WHERE owner_id=? AND media_url=?").run(now(),userId,"/uploads/"+asset.storageKey);
   res.json({deleted:true});
 });
 
