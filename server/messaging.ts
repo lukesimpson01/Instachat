@@ -41,7 +41,7 @@ function loadReadablePost(postId:string,userId:string):PostRow|null {
   return item&&canReadPost(userId,item)?item:null;
 }
 
-function formatPostContext(post:PostRow,userId:string) {
+function formatPostContext(post:PostRow) {
   const comments=db.prepare(`
     SELECT c.content,
       CASE WHEN c.actor_type='character' THEN ch.name ELSE u.display_name END AS author
@@ -62,12 +62,12 @@ function formatPostContext(post:PostRow,userId:string) {
   ].join("\n");
 }
 
-function buildSharedContext(conversationId:string,userId:string,recent:SharedMessage[]) {
+function buildSharedContext(userId:string,recent:SharedMessage[]) {
   const blocks:string[]=[];
   for(const message of recent.filter(item=>item.sharedType&&item.sharedId).slice(0,6)){
     if(message.sharedType==="post"){
       const post=loadReadablePost(message.sharedId!,userId);
-      if(post) blocks.push("A post shared in this conversation:\n"+formatPostContext(post,userId));
+      if(post) blocks.push("A post shared in this conversation:\n"+formatPostContext(post));
     } else if(message.sharedType==="profile"){
       const profile=db.prepare("SELECT username,display_name AS displayName,bio FROM users WHERE id=?").get(message.sharedId!) as {username:string;displayName:string;bio:string}|undefined;
       if(profile) blocks.push("A profile shared in this conversation: @"+profile.username+" ("+profile.displayName+"). Bio: "+profile.bio.slice(0,400)+".");
@@ -96,10 +96,13 @@ function getSearchIntent(message:string):SearchIntent|null {
 
 function findSocialContent(userId:string,intent:SearchIntent) {
   const raw=intent.query.replace(/^@/,"").trim();
-  const needle="%"+raw.replace(/[%_]/g,"")+"%";
+  const terms=(raw.match(/@[a-z0-9_.]+|[a-z0-9_.'-]{2,}/gi)??[raw]).map(term=>term.replace(/^@/,"")).filter(Boolean).slice(0,7);
+  const needles=terms.map(term=>"%"+term.replace(/[%_]/g,"")+"%");
   const foundPosts:PostRow[]=[];
   const foundAccounts:Array<{id:string;username:string;displayName:string;bio:string}>=[];
   if(intent.posts){
+    const matchSql=needles.map(()=>"(p.content LIKE ? OR u.username LIKE ? OR u.display_name LIKE ? OR ch.username LIKE ? OR ch.name LIKE ?)").join(" OR ")||"(p.content LIKE ?)";
+    const matchParams=needles.length?needles.flatMap(needle=>[needle,needle,needle,needle,needle]):["%"+raw+"%"];
     const rows=db.prepare(`
       SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.visibility,p.content,p.created_at AS createdAt,
         CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
@@ -110,14 +113,16 @@ function findSocialContent(userId:string,intent:SearchIntent) {
       FROM posts p JOIN users u ON u.id=p.owner_id
       LEFT JOIN characters ch ON p.actor_type='character' AND ch.id=p.actor_id
       WHERE (p.visibility='public' OR p.owner_id=? OR (p.visibility='followers' AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=p.owner_id)))
-        AND (p.content LIKE ? OR u.username LIKE ? OR u.display_name LIKE ? OR ch.username LIKE ? OR ch.name LIKE ?)
-      ORDER BY p.created_at DESC LIMIT 20
-    `).all(userId,userId,needle,needle,needle,needle,needle) as PostRow[];
+        AND (${matchSql})
+      ORDER BY p.created_at DESC LIMIT 30
+    `).all(userId,userId,...matchParams) as PostRow[];
     for(const row of rows){if(canReadPost(userId,row)){foundPosts.push(row);if(foundPosts.length>=4)break;}}
   }
   if(intent.accounts){
-    const accounts=db.prepare("SELECT id,username,display_name AS displayName,bio FROM users WHERE id<>? AND (username LIKE ? OR display_name LIKE ? OR bio LIKE ?) ORDER BY username LIMIT 5")
-      .all(userId,needle,needle,needle) as Array<{id:string;username:string;displayName:string;bio:string}>;
+    const matchSql=needles.map(()=>"(username LIKE ? OR display_name LIKE ? OR bio LIKE ?)").join(" OR ")||"(username LIKE ?)";
+    const matchParams=needles.length?needles.flatMap(needle=>[needle,needle,needle]):["%"+raw+"%"];
+    const accounts=db.prepare("SELECT id,username,display_name AS displayName,bio FROM users WHERE id<>? AND ("+matchSql+") ORDER BY username LIMIT 5")
+      .all(userId,...matchParams) as Array<{id:string;username:string;displayName:string;bio:string}>;
     foundAccounts.push(...accounts);
   }
   return {posts:foundPosts,accounts:foundAccounts};
@@ -199,7 +204,7 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
 
   const latestUserMessage = recent[0].content;
   const latestUserMessageId = recent[0].id;
-  const sharedContext = buildSharedContext(conversationId,ownerId,recent);
+  const sharedContext = buildSharedContext(ownerId,recent);
   const interactionContext = performRequestedPostAction(conversationId,ownerId,participant.characterId,latestUserMessage);
   const searchIntent = getSearchIntent(latestUserMessage);
   const searchResults = searchIntent ? findSocialContent(ownerId,searchIntent) : {posts:[],accounts:[]};
