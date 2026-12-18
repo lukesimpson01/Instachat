@@ -12,6 +12,7 @@ import { searchMemories } from "./memory.js";
 import { getUserProgression,awardExperience } from "./progression.js";
 import { modelRouting,saveModelRouting } from "./ai.js";
 import { ensureGodfatherForWorld,sendGodfatherIntro } from "./godfather.js";
+import { ensureCharacterSoul } from "./souls.js";
 
 export const extendedRouter=Router();
 extendedRouter.use(requireAuth);
@@ -367,8 +368,17 @@ extendedRouter.post("/world-session/enter",(req,res)=>{
   const godfather=ensureGodfatherForWorld(userId,parsed.data.worldId);
   const conversationId=sendGodfatherIntro(userId,parsed.data.worldId,godfather);
   const world=db.prepare(`SELECT id,name,description,day_number AS dayNumber,"current_date" AS currentDate,"current_time" AS currentTime,paused FROM worlds WHERE id=?`).get(parsed.data.worldId);
-  const characters=db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY c.name")
-    .all(parsed.data.worldId);
+  const characters=db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl,wc.role FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,c.name")
+    .all(parsed.data.worldId) as Array<{id:string;name:string;username:string;bio:string;avatarUrl:string|null;role:string}>;
+  db.transaction(()=>{
+    for(const character of characters){
+      ensureCharacterSoul(parsed.data.worldId,character.id,db.prepare("SELECT owner_id AS ownerId FROM worlds WHERE id=?").get(parsed.data.worldId)?.ownerId as string|undefined);
+      if(character.role==="main"){
+        db.prepare("INSERT INTO profile_views (target_user_id,world_id,viewer_type,viewer_id,first_viewed_at,last_viewed_at) VALUES(?,?,'character',?,?,?) ON CONFLICT(target_user_id,world_id,viewer_type,viewer_id) DO UPDATE SET last_viewed_at=excluded.last_viewed_at")
+          .run(userId,parsed.data.worldId,character.id,stamp,stamp);
+      }
+    }
+  })();
   res.json({session:{worldId:parsed.data.worldId,enteredAt:stamp,lastSavedAt:null},world,characters,godfather:{id:godfather.id,username:godfather.username,conversationId},previousSave});
 });
 extendedRouter.post("/world-session/exit",(req,res)=>{
