@@ -104,6 +104,7 @@ export default function App() {
   const [providerCatalog, setProviderCatalog] = useState<ProviderOption[]>([]);
   const [usage, setUsage] = useState<Array<Record<string, unknown>>>([]);
   const [activeWorldId, setActiveWorldId] = useState<string | null>(null);
+  const [activeWorldCast, setActiveWorldCast] = useState<Array<{id:string;name:string;username?:string;avatarUrl?:string|null}>>([]);
   const [worldTransition, setWorldTransition] = useState<WorldTransitionState | null>(null);
   const [notificationCount, setNotificationCount] = useState(0);
   const [toast, setToast] = useState("");
@@ -147,7 +148,7 @@ export default function App() {
       const cast=detail.characters.map(ch=>({...ch,kind:"original",worldCount:1,personality:typeof ch.personality==="string"?JSON.parse(ch.personality):ch.personality})) as Character[];
       const selectedWorld={...world,...detail.world,characterCount:cast.length};
       setWorldTransition({mode:"entering",name:world.name,characters:cast.slice(0,12).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl}))});
-      setWorldDetail(selectedWorld);setActiveWorldId(world.id);setCharacters(current=>{
+      setWorldDetail(selectedWorld);setActiveWorldId(world.id);setActiveWorldCast(cast.slice(0,12).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl})));setCharacters(current=>{
         const byId=new Map(current.map(ch=>[ch.id,ch]));
         cast.forEach(ch=>byId.set(ch.id,ch));
         return [...byId.values()];
@@ -166,14 +167,14 @@ export default function App() {
   async function exitWorld() {
     if(!activeWorldId)return;
     const name=worldDetail?.name??worlds.find(world=>world.id===activeWorldId)?.name??"your world";
-    const cast=characters.slice(0,12).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl}));
+    const cast=activeWorldCast.length?activeWorldCast:characters.slice(0,12).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl}));
     setWorldTransition({mode:"leaving",name,characters:cast});
     const started=Date.now();
     try{
       await post("/world-session/exit",{});
       const remaining=Math.max(0,720-(Date.now()-started));
       await new Promise<void>(resolve=>window.setTimeout(resolve,remaining));
-      setActiveWorldId(null);setWorldDetail(null);setPage("home");setFeedTab("For You");
+      setActiveWorldId(null);setActiveWorldCast([]);setWorldDetail(null);setPage("home");setFeedTab("For You");
       setWorldTransition(null);notify("World saved locally. You can resume it any time.");
       void loadSocial();
     }catch(err){
@@ -218,11 +219,11 @@ export default function App() {
             const entered=await post<{world:World;characters:Array<{id:string;name:string;username:string;avatarUrl:string|null}>}>("/world-session/enter",{worldId:savedSession.session.worldId});
             if(!alive)return;
             const world=entered.world;
-            setActiveWorldId(world.id);setWorldDetail(world);setFeedTab("World");
+            setActiveWorldId(world.id);setActiveWorldCast(entered.characters.slice(0,12).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl})));setWorldDetail(world);setFeedTab("World");
             setJobWorld(current=>current?.name?current:{name:world.name});
             restoredTransition={mode:"entering",name:world.name,characters:entered.characters};
           }catch{
-            setActiveWorldId(null);setWorldDetail(null);
+            setActiveWorldId(null);setActiveWorldCast([]);setWorldDetail(null);
           }
         }
       } catch { /* An unauthenticated visitor is shown the sign-in screen. */ }
