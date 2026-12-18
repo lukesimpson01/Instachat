@@ -1173,6 +1173,10 @@ function MessagesPage({ conversations, activeId, onSelect, messages, draft, setD
                 <span className="shared-message-icon"><Users size={17}/></span>
                 <span><strong>Shared character</strong><small>Open character conversation</small></span><ArrowUpRight size={16}/>
               </button>}
+              {message.sharedType==="character_target"&&<button className="shared-message-card character-target-card" onClick={()=>onOpenShared("character",message.sharedId!)}>
+                <span className="shared-message-icon"><Target size={17}/></span>
+                <span><strong>Godfather target</strong><small>Selected fictional account · @{message.sharedId}</small></span><ArrowUpRight size={16}/>
+              </button>}
               {message.sharedType==="post"&&<button className="shared-message-card" onClick={()=>onOpenShared("post",message.sharedId!)}>
                 <span className="shared-message-icon"><MessageSquareText size={17}/></span>
                 <span><strong>Shared post</strong><small>Open the original post and comments</small></span><ArrowUpRight size={16}/>
