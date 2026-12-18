@@ -829,7 +829,7 @@ function HomePage(props: {
   activeWorld: World | null; worlds: World[]; setActiveWorldId: (v: string | null) => void;
   updateClock: (v: "pause" | "resume" | "advance") => void;
   job:GenerationJob|null;jobWorld:{name:string;characters?:Character[]}|null;
-  onCreateWorld:()=>void;onViewWorlds:()=>void;onEnterWorld:(world:{id:string;name:string})=>void;onExitWorld:()=>void;onResumeWorld:(id:string,name:string)=>void;
+  onCreateWorld:()=>void;onViewWorlds:()=>void;onEnterWorld:(world:{id:string;name:string})=>void;onExitWorld:()=>void;onResumeWorld:(id:string,name:string)=>void;onPostAnalytics:(id:string,tab:"likes"|"views")=>void;
 }) {
   return <div className="content-grid">
     <section className="feed-column">
@@ -880,10 +880,11 @@ function HomePage(props: {
           {item.content&&<p className="post-copy" onDoubleClick={() => props.toggleLike(item)}>{item.content}</p>}
           <PostMedia item={item}/>
           <div className="post-actions">
-            <button className={item.liked ? "action-button liked" : "action-button"} onClick={() => props.toggleLike(item)}><Heart size={20} fill={item.liked ? "currentColor" : "none"} /><span>{item.likeCount}</span></button>
+            <button className={item.liked ? "action-button liked" : "action-button"} onClick={() => props.toggleLike(item)}><Heart size={20} fill={item.liked ? "currentColor" : "none"} /></button><button className="action-count-link" onClick={()=>props.onPostAnalytics(item.id,"likes")}>{item.likeCount} likes</button>
             <button className="action-button" onClick={() => props.openComments(item)}><MessageCircle size={20} /><span>{item.commentCount}</span></button>
             <button className="action-button" onClick={() => props.repostPost(item)} title="Repost"><Repeat2 size={19} /></button>
             <button className="action-button" onClick={() => props.sharePost(item)} title="Share"><Send size={19} /></button>
+            {item.ownerId===props.user.id&&<button className="action-button" onClick={()=>props.onPostAnalytics(item.id,"views")} title="Post insights"><Eye size={19}/></button>}
             <button className={"action-button save-action" + (item.saved ? " saved" : "")} onClick={() => props.toggleSave(item)}><Bookmark size={20} fill={item.saved ? "currentColor" : "none"} /></button>
           </div>
           {props.commenting === item.id && <div className="comments-area">
@@ -1171,8 +1172,8 @@ function NotificationsPage({onOpen,notify}:{
   </div>;
 }
 
-function ProfilePage({user,posts,onEdit,onOpenPost,onOpenList}:{
-  user:User;posts:PostItem[];onEdit:()=>void;onOpenPost:(id:string)=>void;onOpenList:(kind:"followers"|"following")=>void;
+function ProfilePage({user,posts,onEdit,onOpenPost,onOpenList,onInsights}:{
+  user:User;posts:PostItem[];onEdit:()=>void;onOpenPost:(id:string)=>void;onOpenList:(kind:"followers"|"following")=>void;onInsights:()=>void;
 }) {
   const [profilePosts,setProfilePosts]=useState<PostItem[]>(posts.filter(item=>item.ownerId===user.id));
   const [counts,setCounts]=useState({followerCount:0,followingCount:0,postCount:0});
@@ -1192,7 +1193,7 @@ function ProfilePage({user,posts,onEdit,onOpenPost,onOpenList}:{
   return <div className="profile-page">
     <div className="profile-header"><Avatar src={user.avatar_url} name={user.display_name} size="xl"/>
       <div className="profile-main">
-        <div className="profile-name-row"><h1>{user.username}</h1><button className="secondary-button" onClick={onEdit}>Edit profile</button></div>
+        <div className="profile-name-row"><h1>{user.username}</h1><button className="secondary-button" onClick={onEdit}>Edit profile</button><button className="secondary-button" onClick={onInsights}><BarChart3 size={14}/> Insights</button></div>
         <div className="profile-stats"><span><strong>{counts.postCount}</strong> posts</span>
           <button onClick={()=>onOpenList("followers")}><strong>{counts.followerCount}</strong> followers</button>
           <button onClick={()=>onOpenList("following")}><strong>{counts.followingCount}</strong> following</button>
@@ -1474,8 +1475,8 @@ function SharePostModal({item,conversations,characters,onClose,onSend,onSent,onC
   </Modal>;
 }
 
-function PostDetailModal({postId,onClose,onShare,notify}:{
-  postId:string;onClose:()=>void;onShare:(item:PostItem)=>void;notify:(message:string)=>void;
+function PostDetailModal({postId,onClose,onShare,notify,onAnalytics}:{
+  postId:string;onClose:()=>void;onShare:(item:PostItem)=>void;notify:(message:string)=>void;onAnalytics:(id:string,tab:"likes"|"views")=>void;
 }) {
   const [detail,setDetail]=useState<{post:PostItem;comments:Comment[]}|null>(null);
   const [loading,setLoading]=useState(true);
@@ -1508,6 +1509,8 @@ function PostDetailModal({postId,onClose,onShare,notify}:{
       <p className="post-detail-copy">{detail.post.content}</p><PostMedia item={detail.post}/>
       <div className="post-detail-actions">
         <button className={detail.post.liked?"liked":""} onClick={()=>void like()}><Heart size={18} fill={detail.post.liked?"currentColor":"none"}/>{detail.post.likeCount}</button>
+        <button onClick={()=>onAnalytics(detail.post.id,"likes")}>{detail.post.likeCount} likes</button>
+        <button onClick={()=>onAnalytics(detail.post.id,"views")}><Eye size={17}/> Insights</button>
         <span><MessageCircle size={17}/>{detail.post.commentCount} comments</span>
         <button onClick={()=>onShare(detail.post)}><Send size={17}/> Share</button>
       </div>
@@ -1580,8 +1583,8 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   </div>;
 }
 
-function StoryViewer({ story, onClose, onPrevious, onNext, onReact }: {
-  story:Story;onClose:()=>void;onPrevious:()=>void;onNext:()=>void;onReact:(reaction:string)=>void;
+function StoryViewer({ story, onClose, onPrevious, onNext, onReact,onAnalytics }: {
+  story:Story;onClose:()=>void;onPrevious:()=>void;onNext:()=>void;onReact:(reaction:string)=>void;onAnalytics?:()=>void;
 }) {
   const advanceRef=useRef(onNext);
   useEffect(()=>{advanceRef.current=onNext;},[onNext]);
@@ -1595,7 +1598,7 @@ function StoryViewer({ story, onClose, onPrevious, onNext, onReact }: {
     <button className="story-close" onClick={onClose}><X size={25} /></button>
     <button className="story-arrow prev" onClick={onPrevious}><ArrowLeft size={24} /></button>
     <div className="story-canvas" style={{ background: story.background || "#1877F2" }}>
-      <div className="story-progress"><span /></div><div className="story-viewer-head"><Avatar src={story.avatarUrl} name={story.displayName} size="sm" /><strong>{story.username}</strong><span>{timeAgo(story.createdAt)}</span><button onClick={onClose}><X size={17} /></button></div>
+      <div className="story-progress"><span /></div><div className="story-viewer-head"><Avatar src={story.avatarUrl} name={story.displayName} size="sm" /><strong>{story.username}</strong><span>{timeAgo(story.createdAt)}</span>{onAnalytics&&<button onClick={onAnalytics} title="Story insights"><BarChart3 size={16}/></button>}<button onClick={onClose}><X size={17} /></button></div>
       <div className="story-viewer-copy">{story.content}</div>
       <div className="story-viewer-actions"><button className="story-react-button" onClick={()=>onReact("like")}><Heart size={19}/> Like</button></div>
     </div>
