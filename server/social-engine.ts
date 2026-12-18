@@ -260,7 +260,7 @@ export async function processSocialEvent(eventId:string) {
     return;
   }
   if(event.actorType==="user") await researchText(world.ownerId,visible.content);
-  const characters=db.prepare(\`SELECT c.id,w.owner_id AS ownerId,wc.world_id AS worldId,wc.role,c.name,c.username,c.bio,
+  const characters=db.prepare(`SELECT c.id,w.owner_id AS ownerId,wc.world_id AS worldId,wc.role,c.name,c.username,c.bio,
     c.personality_json AS personality,a.preferred_topics_json AS autonomy,
     COALESCE(a.sociability,50) AS sociability,r.friendship AS relationship,
     COALESCE(m.status,'active') AS moderation
@@ -270,7 +270,7 @@ export async function processSocialEvent(eventId:string) {
     LEFT JOIN character_moderation m ON m.world_id=wc.world_id AND m.character_id=wc.character_id
     LEFT JOIN character_relationships r ON r.world_id=wc.world_id AND r.character_id=c.id AND r.target_id=?
     WHERE wc.world_id=?
-    ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,COALESCE(a.initiative,45) DESC LIMIT 48\`)
+    ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,COALESCE(a.initiative,45) DESC LIMIT 48`)
     .all((event.actorType==="character"?"character:":"user:")+event.actorId,event.worldId) as CharacterRow[];
   for(const character of characters) ensureCharacterSoul(event.worldId,character.id,world.ownerId);
   const profileTarget=visible.type==="comment"?visible.postOwner:visible.ownerId;
