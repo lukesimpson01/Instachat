@@ -4,6 +4,7 @@ import { generateWithAI } from "./ai.js";
 import { storeMemory } from "./memory.js";
 import { adjustRelationship,relationshipLabel } from "./relationships.js";
 import { enqueueJob } from "./queue.js";
+import { addSoulDirective,promoteCharacter,ensureCharacterSoul } from "./souls.js";
 
 const stringField=()=>z.string().trim().min(1).max(32).regex(/^[A-Za-z0-9_.@ -]+$/);
 const ActionSchema=z.discriminatedUnion("type",[
@@ -14,6 +15,10 @@ const ActionSchema=z.discriminatedUnion("type",[
   z.object({type:z.literal("set_user_relationship"),actorUsername:stringField(),friendship:z.number().min(0).max(100).optional(),trust:z.number().min(0).max(100).optional(),respect:z.number().min(0).max(100).optional(),loyalty:z.number().min(0).max(100).optional(),rivalry:z.number().min(0).max(100).optional()}),
   z.object({type:z.literal("start_rumour"),targetUsername:stringField(),claim:z.string().trim().min(8).max(900),spreaders:z.array(z.object({username:stringField(),post:z.string().trim().min(3).max(500)})).min(1).max(8),targetResponse:z.string().trim().min(3).max(700)}),
   z.object({type:z.literal("message_character"),targetUsername:stringField(),content:z.string().trim().min(1).max(1000)}),
+  z.object({type:z.literal("mute_character"),targetUsername:stringField(),reason:z.string().trim().min(3).max(300)}),
+  z.object({type:z.literal("unmute_character"),targetUsername:stringField(),comebackPost:z.string().trim().min(3).max(700)}),
+  z.object({type:z.literal("promote_character"),targetUsername:stringField(),reason:z.string().trim().min(3).max(300)}),
+  z.object({type:z.literal("create_stranger"),name:z.string().trim().min(2).max(80),username:z.string().trim().min(2).max(30).regex(/^[A-Za-z0-9_.]+$/),bio:z.string().max(280),personality:z.string().trim().min(8).max(1800),firstPost:z.string().trim().min(3).max(700),traits:z.array(z.string().max(60)).max(12).default([])}),
   z.object({type:z.literal("create_investigation"),title:z.string().trim().min(2).max(100),targetName:z.string().trim().min(2).max(80),targetProfile:z.string().max(1000).default("")}),
   z.object({type:z.literal("create_activity"),title:z.string().trim().min(2).max(100),description:z.string().max(1000).default(""),location:z.string().max(120).optional()})
 ]);
@@ -112,13 +117,17 @@ function openCharacterConversation(ownerId:string,worldId:string,character:Chara
 function writeRumour(ownerId:string,worldId:string,action:Extract<GodfatherAction,{type:"start_rumour"}>) {
   const target=characterInWorld(worldId,action.targetUsername);
   if(!target) return "Rumour not started: the target is not a character in this world.";
+  promoteCharacter(worldId,target.id,ownerId,"became the focus of a public rumour and response");
   const spreaders=action.spreaders.map(row=>({character:characterInWorld(worldId,row.username),post:row.post})).filter((item):item is {character:CharacterRecord;post:string}=>Boolean(item.character)&&item.character!.id!==target.id).slice(0,8);
   if(!spreaders.length) return "Rumour not started: no eligible fictional spreaders were provided.";
   const id=newId(),stamp=now();
   db.prepare("INSERT INTO world_rumours (id,world_id,target_character_id,claim,spreader_ids_json,created_at) VALUES(?,?,?,?,?,?)")
     .run(id,worldId,target.id,action.claim,JSON.stringify(spreaders.map(item=>item.character.id)),stamp);
   const created:string[]=[];
-  for(const item of spreaders) created.push(recordPost({ownerId,worldId,character:item.character,content:item.post}));
+  for(const item of spreaders){
+    promoteCharacter(worldId,item.character.id,ownerId,"became involved in a public rumour storyline");
+    created.push(recordPost({ownerId,worldId,character:item.character,content:item.post}));
+  }
   recordPost({ownerId,worldId,character:target,content:action.targetResponse});
   for(const item of spreaders){
     storeMemory({characterId:item.character.id,worldId,summary:"A rumour about @"+target.username+" is circulating: "+action.claim.slice(0,220),memoryType:"rumour",sourceType:"world_rumour",sourceId:id,importance:.62,emotionalWeight:.45,privacyScope:"world"});
@@ -186,6 +195,7 @@ function executeAction(ownerId:string,requesterId:string,worldId:string,godfathe
   if(action.type==="create_post"){
     const author=characterInWorld(worldId,action.author);
     if(!author)return "Post not created: the author is not a character in this world.";
+    promoteCharacter(worldId,author.id,ownerId,"was selected by Godfather to take part in a recurring world storyline");
     recordPost({ownerId,worldId,character:author,content:action.content,hacked:action.hacked});
     return "Published a post as @"+author.username+(action.hacked?" with the in-world HACKED badge.":".");
   }
@@ -198,24 +208,30 @@ function executeAction(ownerId:string,requesterId:string,worldId:string,godfathe
     }
     db.prepare("UPDATE characters SET name=COALESCE(?,name),username=COALESCE(?,username),bio=COALESCE(?,bio),updated_at=? WHERE id=? AND owner_id=?")
       .run(action.name??null,action.username??null,action.bio??null,now(),target.id,ownerId);
+    promoteCharacter(worldId,target.id,ownerId,"became involved in an ongoing profile storyline");
     return "Updated the fictional profile @"+target.username+".";
   }
   if(action.type==="influence_character"){
     const target=characterInWorld(worldId,action.targetUsername);
     if(!target)return "Influence not applied: the target is not a character in this world.";
+    promoteCharacter(worldId,target.id,ownerId,"Godfather began directing the character's ongoing story");
     setCharacterDirective(worldId,target,action.directive,action.preferredTopics,action.sociability,action.initiative);
+    addSoulDirective({worldId,characterId:target.id,directive:action.directive,ownerId});
     storeMemory({characterId:target.id,worldId,summary:"A powerful in-world influence is shaping my current direction: "+action.directive.slice(0,240),memoryType:"character_direction",sourceType:"godfather",sourceId:newId(),importance:.85,emotionalWeight:.35,privacyScope:"world"});
     return "Applied an ongoing behavioural direction to @"+target.username+".";
   }
   if(action.type==="set_relationship"){
     const actor=characterInWorld(worldId,action.actorUsername),target=characterInWorld(worldId,action.targetUsername);
     if(!actor||!target||actor.id===target.id)return "Relationship not changed: choose two different characters in this world.";
+    promoteCharacter(worldId,actor.id,ownerId,"became involved in an important relationship storyline");
+    promoteCharacter(worldId,target.id,ownerId,"became involved in an important relationship storyline");
     const label=setRelationship(worldId,actor,target,action);
     return "Changed "+actor.name+"'s relationship with "+target.name+" to "+label+".";
   }
   if(action.type==="set_user_relationship"){
     const actor=characterInWorld(worldId,action.actorUsername);
     if(!actor)return "Relationship not changed: that character is not in this world.";
+    promoteCharacter(worldId,actor.id,ownerId,"became a recurring character through a direct relationship with the owner");
     const label=setUserRelationship(worldId,actor,requesterId,action);
     return "Changed "+actor.name+" relationship with you to "+label+".";
   }
@@ -223,11 +239,51 @@ function executeAction(ownerId:string,requesterId:string,worldId:string,godfathe
   if(action.type==="message_character"){
     const target=characterInWorld(worldId,action.targetUsername);
     if(!target)return "Message not sent: the recipient is not in this world.";
+    promoteCharacter(worldId,target.id,ownerId,"was brought into an ongoing direct-message storyline");
     const conversationId=openCharacterConversation(requesterId,worldId,target,godfather),stamp=now(),id=newId();
     db.prepare("INSERT INTO messages (id,conversation_id,sender_type,sender_id,content,created_at) VALUES(?,?,'character',?,?,?)").run(id,conversationId,godfather.id,action.content,stamp);
     db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(stamp,conversationId);
     storeMemory({characterId:godfather.id,worldId,summary:"I messaged "+target.name+": "+action.content.slice(0,180),memoryType:"private_conversation",sourceType:"message",sourceId:id,importance:.6,privacyScope:"conversation",scopeId:conversationId});
     return "Sent an in-world direct message to "+target.name+".";
+  }
+  if(action.type==="mute_character"){
+    const target=characterInWorld(worldId,action.targetUsername);
+    if(!target)return "Mute failed: the account is not a character in this world.";
+    db.prepare("INSERT INTO character_moderation (world_id,character_id,status,reason,muted_by,muted_at,updated_at) VALUES(?,?,'muted',?,?,?,?) ON CONFLICT(world_id,character_id) DO UPDATE SET status='muted',reason=excluded.reason,muted_by=excluded.muted_by,muted_at=excluded.muted_at,updated_at=excluded.updated_at")
+      .run(worldId,target.id,action.reason,godfather.id,now(),now());
+    storeMemory({characterId:target.id,worldId,summary:"I was muted from public posting and comments. Reason: "+action.reason,memoryType:"moderation_event",sourceType:"godfather",sourceId:newId(),importance:.9,emotionalWeight:.3,privacyScope:"world"});
+    return "Muted @"+target.username+" from posts, comments, likes and shares. Direct messages remain available.";
+  }
+  if(action.type==="unmute_character"){
+    const target=characterInWorld(worldId,action.targetUsername);
+    if(!target)return "Unmute failed: the account is not a character in this world.";
+    const stamp=now();
+    db.prepare("INSERT INTO character_moderation (world_id,character_id,status,reason,muted_by,muted_at,unmuted_at,updated_at) VALUES(?,?,'active','',NULL,NULL,?,?) ON CONFLICT(world_id,character_id) DO UPDATE SET status='active',unmuted_at=excluded.unmuted_at,updated_at=excluded.updated_at")
+      .run(worldId,target.id,stamp,stamp);
+    promoteCharacter(worldId,target.id,ownerId,"returned to public activity after being muted");
+    recordPost({ownerId,worldId,character:target,content:action.comebackPost});
+    storeMemory({characterId:target.id,worldId,summary:"I was unmuted and returned to public posting. I posted: "+action.comebackPost.slice(0,240),memoryType:"moderation_event",sourceType:"godfather",sourceId:newId(),importance:.95,emotionalWeight:.65,privacyScope:"world"});
+    return "Unmuted @"+target.username+" and published their comeback post about returning to the feed.";
+  }
+  if(action.type==="promote_character"){
+    const target=characterInWorld(worldId,action.targetUsername);
+    if(!target)return "Promotion failed: the account is not a character in this world.";
+    promoteCharacter(worldId,target.id,ownerId,action.reason);
+    return "Promoted @"+target.username+" into the recurring main cast.";
+  }
+  if(action.type==="create_stranger"){
+    const exists=db.prepare("SELECT 1 FROM characters WHERE owner_id=? AND lower(username)=lower(?)").get(ownerId,action.username);
+    if(exists)return "Stranger not created: the username is already in use.";
+    const id=newId(),stamp=now(),personality=JSON.stringify({description:action.personality,traits:action.traits,role:"stranger"});
+    db.prepare("INSERT INTO characters (id,owner_id,name,username,bio,kind,personality_json,created_at,updated_at) VALUES(?,?,?,?,?,'original',?,?,?)")
+      .run(id,ownerId,action.name,action.username,action.bio,personality,stamp,stamp);
+    db.prepare("INSERT INTO world_characters (world_id,character_id,role,local_context_json,joined_at) VALUES(?,?,'stranger','{}',?)")
+      .run(worldId,id,stamp);
+    db.prepare("INSERT INTO character_autonomy (world_id,character_id,sociability,initiative,posting_frequency,comment_frequency,messaging_frequency,group_participation,preferred_topics_json,enabled,updated_at) VALUES(?,?,58,60,48,55,42,50,?,1,?)")
+      .run(worldId,id,JSON.stringify(action.traits),stamp);
+    ensureCharacterSoul(worldId,id,ownerId);
+    recordPost({ownerId,worldId,character:{id,name:action.name,username:action.username,bio:action.bio,personality,avatarUrl:null},content:action.firstPost});
+    return "Created stranger @"+action.username+" and introduced their first public post.";
   }
   if(action.type==="create_investigation"){
     const id=newId(),stamp=now();
