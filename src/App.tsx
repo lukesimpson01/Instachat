@@ -222,7 +222,8 @@ export default function App() {
       const cast=worldManager.characters.slice(0,12).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl}));
       setWorldTransition({mode:"leaving",name:worldManager.name,characters:cast});
       await post("/worlds/"+worldManager.id+"/reset",{});
-      setActiveWorldId(worldManager.id);setWorldDetail(null);
+      const resumed=await post<{session:{worldId:string};characters:Array<{id:string;name:string;username:string;avatarUrl:string|null}>}>("/world-session/enter",{worldId:worldManager.id});
+      setActiveWorldId(worldManager.id);setActiveWorldCast(resumed.characters.slice(0,12).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl})));setWorldDetail(null);
       await refreshManagedWorld(worldManager.id);
       setWorldTransition(null);notify("World restarted from its original generation. Godfather has been reintroduced.");
     } catch(error) {setWorldTransition(null);notify(error instanceof Error?error.message:"Could not restart this world.");}
