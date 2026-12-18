@@ -15,7 +15,7 @@ type User = { id: string; username: string; display_name: string; bio: string; a
 type PostItem = {
   id: string; ownerId: string; worldId: string | null; content: string; createdAt: string;
   username: string; displayName: string; avatarUrl: string | null;
-  likeCount: number; commentCount: number; liked: number; saved: number;
+  likeCount: number; commentCount: number; liked: number; saved: number; hacked?: number | boolean;
 };
 type Story = { id: string; content: string; background: string; username: string; displayName: string; avatarUrl: string | null; createdAt: string };
 type World = { id: string; name: string; description: string; dayNumber: number; currentDate: string; currentTime: string; paused: number; characterCount: number };
@@ -566,6 +566,25 @@ export default function App() {
       void loadSocial();
     } catch (err) { notify(err instanceof Error ? err.message : "Could not send message."); }
   }
+  async function sendSharedAccount(type:"profile"|"character",id:string,note:string) {
+    if(!activeConversation)throw new Error("Choose a conversation first.");
+    await post("/conversations/"+activeConversation+"/share-content",{contentType:type,contentId:id,note:note.trim()||"Shared an account with you."});
+    const result=await api<{messages:Message[]}>("/conversations/"+activeConversation+"/messages");
+    setMessages(result.messages);
+    void loadSocial();
+  }
+  async function openNotification(item:Record<string,unknown>) {
+    const conversationId=typeof item.conversationId==="string"?item.conversationId:null;
+    if(conversationId){setActiveConversation(conversationId);setPage("messages");return;}
+    const kind=String(item.kind??"");
+    const id=String(item.entityId??"");
+    if(kind==="shared_content"||kind==="character_dm"||kind==="dm_received"){
+      if(id){setActiveConversation(id);setPage("messages");return;}
+    }
+    if(item.actorType==="user"&&typeof item.actorId==="string"){setOpenedProfileId(item.actorId);return;}
+    if(id&&kind.includes("post")){openPost(id);return;}
+    if(typeof item.worldId==="string"){setActiveWorldId(item.worldId);setPage("home");}
+  }
 
   async function updateWorldClock(action: "pause" | "resume" | "advance") {
     if (!activeWorldId) return;
@@ -662,14 +681,15 @@ export default function App() {
         }} onOpenSettings={() => setPage("settings")} worldDetail={worldDetail} updateClock={updateWorldClock} />}
       {page === "characters" && <CharactersPage characters={characters} onAdd={() => setShowCharacterForm(true)} onMessage={startConversation} onAvatar={uploadCharacterAvatar} />}
       {page === "messages" && <MessagesPage conversations={conversations} activeId={activeConversation} onSelect={setActiveConversation}
-        messages={messages} draft={messageDraft} setDraft={setMessageDraft} onSend={sendMessage} characters={characters} onStart={startConversation} onOpenShared={openSharedContent} />}
+        messages={messages} draft={messageDraft} setDraft={setMessageDraft} onSend={sendMessage} onShareAccount={sendSharedAccount}
+        characters={characters} onStart={startConversation} onOpenShared={openSharedContent} />}
       {page === "groups" && <GroupChatsPage worlds={worlds} characters={characters} onOpen={id => { setActiveConversation(id); setPage("messages"); }} notify={notify} />}
       {page === "simulation" && <SimulationSettingsPage worlds={worlds} notify={notify} />}
       {page === "activities" && <ActivitiesPage worlds={worlds} characters={characters} notify={notify} />}
       {page === "investigations" && <InvestigationsPage worlds={worlds} notify={notify} />}
       {page === "search" && <SearchPage value={search} setValue={setSearch} onSearch={searchNow} results={searchResults} onMessage={startConversation} onFollow={toggleFollow} onOpenPost={openPost} onOpenProfile={id => setOpenedProfileId(id)} />}
       {page === "explore" && <ExplorePage onSearch={() => setPage("search")} onWorlds={() => setPage("worlds")} onCharacters={() => setPage("characters")} />}
-      {page === "notifications" && <NotificationsPage />}
+      {page === "notifications" && <NotificationsPage onOpen={openNotification} notify={notify} />}
       {page === "profile" && <ProfilePage user={user} posts={posts} onEdit={() => setShowProfileEditor(true)} />}
       {page === "settings" && <SettingsPage providers={providers} catalog={providerCatalog} usage={usage}
         onSaved={async () => {
