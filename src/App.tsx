@@ -32,6 +32,14 @@ type WorldTransitionState = { mode: "entering" | "leaving"; name: string; charac
 
 type Page = "home" | "search" | "explore" | "worlds" | "messages" | "notifications" | "profile" | "characters" | "settings" | "world" | "groups" | "simulation" | "activities" | "investigations";
 
+function readImageAsDataUrl(file:File):Promise<string>{
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>typeof reader.result==="string"?resolve(reader.result):reject(new Error("Could not read this image."));
+    reader.onerror=()=>reject(new Error("Could not read this image."));
+    reader.readAsDataURL(file);
+  });
+}
 function initials(name?: string) {
   return (name || "?").trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
 }
@@ -839,9 +847,30 @@ function PostMedia({item}:{item:PostItem}) {
   return null;
 }
 
+function ComposerMediaControls({mode,setMode,file,setFile,prompt,setPrompt}:{
+  mode:"none"|"upload"|"prompt";setMode:(v:"none"|"upload"|"prompt")=>void;
+  file:File|null;setFile:(v:File|null)=>void;prompt:string;setPrompt:(v:string)=>void;
+}) {
+  return <div className="composer-media-tools">
+    <label className={"composer-media-choice"+(mode==="upload"?" active":"")}>
+      <ImagePlus size={16}/><span>Upload real image</span>
+      <input type="file" accept="image/jpeg,image/png,image/webp" onChange={event=>{const next=event.target.files?.[0]??null;setFile(next);setMode(next?"upload":"none");}}/>
+    </label>
+    <button type="button" className={"composer-media-choice"+(mode==="prompt"?" active":"")} onClick={()=>{setMode(mode==="prompt"?"none":"prompt");setFile(null);}}>
+      <Sparkles size={15}/> Mock image prompt
+    </button>
+    {mode==="upload"&&file&&<div className="composer-media-selected"><Image size={14}/><span>{file.name}</span><button type="button" onClick={()=>{setFile(null);setMode("none");}}><X size={13}/></button></div>}
+    {mode==="prompt"&&<label className="composer-mock-prompt"><span>Describe the mock image</span><textarea rows={2} maxLength={1200} value={prompt} onChange={event=>setPrompt(event.target.value)} placeholder="A candid photo of the harbour at blue hour…"/></label>}
+    <span className="composer-media-hint">Choose a real photo or save a text prompt as a mock visual attachment.</span>
+  </div>;
+}
+
 function HomePage(props: {
   user: User; posts: PostItem[]; stories: Story[]; feedTab: string; setFeedTab: (v: string) => void;
   composer: string; setComposer: (v: string) => void; publishPost: (e: FormEvent) => void;
+  composerImageMode:"none"|"upload"|"prompt";setComposerImageMode:(v:"none"|"upload"|"prompt")=>void;
+  composerImageFile:File|null;setComposerImageFile:(v:File|null)=>void;
+  composerImagePrompt:string;setComposerImagePrompt:(v:string)=>void;
   toggleLike: (p: PostItem) => void; toggleSave: (p: PostItem) => void; repostPost: (p: PostItem) => void; sharePost: (p: PostItem) => void; openComments: (p: PostItem) => void;
   commenting: string | null; comments: Record<string, Comment[]>; commentDraft: string; setCommentDraft: (v: string) => void;
   submitComment: (id: string, e: FormEvent) => void; setStoryIndex: (v: number) => void; setShowStoryForm: (v: boolean) => void;
@@ -880,8 +909,12 @@ function HomePage(props: {
               <span>{props.composer.length}/400</span>
               <span className="composer-destination">{props.activeWorld ? <><Globe2 size={13}/>{props.activeWorld.name}</> : "Personal feed"}</span>
             </div>
-            <button className="primary-button post-button" disabled={!props.composer.trim()}>Post</button>
+            <button className="primary-button post-button" disabled={!props.composer.trim()&&!props.composerImageFile&&!props.composerImagePrompt.trim()}>Post</button>
           </div>
+          <ComposerMediaControls mode={props.composerImageMode} setMode={props.setComposerImageMode}
+            file={props.composerImageFile} setFile={props.setComposerImageFile}
+            prompt={props.composerImagePrompt} setPrompt={props.setComposerImagePrompt}/>
+
         </div>
       </form>
       <div className="post-list">
