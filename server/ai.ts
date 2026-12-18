@@ -132,7 +132,7 @@ export type WebSearchResult={title:string;url:string;summary:string;content?:str
 export async function searchWeb(userId:string,query:string,originalQuestion=query):Promise<WebSearchResult[]> {
   const config=await resolveConfig(userId,"character_research");
   if(config.providerId!=="deepseek")throw new ProviderError("Public web search is available with a configured DeepSeek provider.","WEB_SEARCH_UNAVAILABLE");
-  const base=config.baseUrl.replace(/\\/v1$/,"");
+  const base=config.baseUrl.replace(/\/v1$/,"");
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),12000);
   const started=Date.now();
