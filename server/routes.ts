@@ -92,7 +92,7 @@ router.get("/feed", (req, res) => {
     if(worldId){if(!isWorldMember(worldId,userId))return res.status(404).json({error:"World not found."});params.push(worldId);}
   } else if(tab==="Trending") order="likeCount DESC,p.created_at DESC";
   const rows=db.prepare(`
-    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,
+    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,
       CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
       CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
       CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
@@ -493,7 +493,7 @@ router.get("/users/:id", (req, res) => {
   if (!account) return res.status(404).json({error:"Account not found."});
   const following = Boolean(db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(userId,account.id));
   const rawPosts = db.prepare(`
-    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,
+    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,
       u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl,
       (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likeCount,
       (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount,
