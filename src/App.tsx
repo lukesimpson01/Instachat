@@ -28,6 +28,7 @@ type Provider = { id: string; providerId: string; label: string; maskedKey: stri
 type ProviderOption = { id: string; name: string; supported: boolean; models: Array<{ id: string; label: string; supportsVision: boolean; supportsReasoning: boolean }>; requiresBaseUrl: boolean };
 type Comment = { id: string; parentId: string | null; content: string; createdAt: string; username: string; displayName: string; avatarUrl?: string | null };
 type ShareRecipient = { key: string; type: "conversation" | "character" | "user"; id: string; name: string; avatarUrl?: string | null; subtitle?: string };
+type WorldTransitionState = { mode: "entering" | "leaving"; name: string; characters: Array<{id:string;name:string;username?:string;avatarUrl?:string|null}> };
 
 type Page = "home" | "search" | "explore" | "worlds" | "messages" | "notifications" | "profile" | "characters" | "settings" | "world" | "groups" | "simulation" | "activities" | "investigations";
 
@@ -103,6 +104,9 @@ export default function App() {
   const [providerCatalog, setProviderCatalog] = useState<ProviderOption[]>([]);
   const [usage, setUsage] = useState<Array<Record<string, unknown>>>([]);
   const [activeWorldId, setActiveWorldId] = useState<string | null>(null);
+  const [worldSessionReady, setWorldSessionReady] = useState(false);
+  const [worldTransition, setWorldTransition] = useState<WorldTransitionState | null>(null);
+  const [notificationCount, setNotificationCount] = useState(0);
   const [toast, setToast] = useState("");
   const [pageError, setPageError] = useState("");
   const [showCreateWorld, setShowCreateWorld] = useState(false);
@@ -147,34 +151,51 @@ export default function App() {
 
   useEffect(() => {
     let alive = true;
+    let restoredTransition:WorldTransitionState|null=null;
     const boot = async () => {
       try {
         const result = await api<{ user: User }>("/auth/me");
-        if (alive) {
-          setUser(result.user);
-          const [feed, storyData, worldData, characterData, conversationsData, latestGeneration] = await Promise.all([
-            api<{ posts: PostItem[] }>("/feed"), api<{ stories: Story[] }>("/stories"),
-            api<{ worlds: World[] }>("/worlds"), api<{ characters: Character[] }>("/characters"),
-            api<{ conversations: Conversation[] }>("/conversations"),
-            api<{ job: GenerationJob | null; worldName: string | null }>("/generation/latest")
-          ]);
-          if (alive) {
-            setPosts(feed.posts); setStories(storyData.stories); setWorlds(worldData.worlds);
-            setCharacters(characterData.characters); setConversations(conversationsData.conversations);
-            if (latestGeneration.job) {
-              setJob(latestGeneration.job);
-              setJobWorld({ name: latestGeneration.worldName || "Your world" });
-            }
+        if (!alive) return;
+        setUser(result.user);
+        const [feed, storyData, worldData, characterData, conversationsData, latestGeneration, savedSession] = await Promise.all([
+          api<{ posts: PostItem[] }>("/feed"), api<{ stories: Story[] }>("/stories"),
+          api<{ worlds: World[] }>("/worlds"), api<{ characters: Character[] }>("/characters"),
+          api<{ conversations: Conversation[] }>("/conversations"),
+          api<{ job: GenerationJob | null; worldName: string | null }>("/generation/latest"),
+          api<{session:{worldId:string|null}}>("/world-session")
+        ]);
+        if (!alive) return;
+        setPosts(feed.posts);setStories(storyData.stories);setWorlds(worldData.worlds);
+        setCharacters(characterData.characters);setConversations(conversationsData.conversations);
+        if(latestGeneration.job){setJob(latestGeneration.job);setJobWorld({name:latestGeneration.worldName||"Your world"});}
+        if(savedSession.session.worldId){
+          try{
+            const entered=await post<{world:World;characters:Array<{id:string;name:string;username:string;avatarUrl:string|null}>}>("/world-session/enter",{worldId:savedSession.session.worldId});
+            if(!alive)return;
+            const world=entered.world;
+            setActiveWorldId(world.id);setWorldDetail(world);setFeedTab("World");
+            setJobWorld(current=>current?.name?current:{name:world.name});
+            restoredTransition={mode:"entering",name:world.name,characters:entered.characters};
+          }catch{
+            setActiveWorldId(null);setWorldDetail(null);
           }
         }
       } catch { /* An unauthenticated visitor is shown the sign-in screen. */ }
       finally {
-        const delay = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 60 : 1650;
-        window.setTimeout(() => { if (alive) setSplashVisible(false); }, delay);
+        setWorldSessionReady(true);
+        const delay=window.matchMedia("(prefers-reduced-motion: reduce)").matches?60:950;
+        window.setTimeout(()=>{
+          if(!alive)return;
+          setSplashVisible(false);
+          if(restoredTransition){
+            setWorldTransition(restoredTransition);
+            window.setTimeout(()=>{if(alive)setWorldTransition(null);},650);
+          }
+        },delay);
       }
     };
     void boot();
-    return () => { alive = false; };
+    return()=>{alive=false;};
   }, []);
 
   useEffect(() => {
