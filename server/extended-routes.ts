@@ -267,23 +267,22 @@ extendedRouter.post("/conversations/:id/share-content",(req,res)=>{
   if(!canAccessConversation(req.params.id,userId)) return res.status(404).json({error:"Conversation not found."});
   const parsed=z.object({contentType:z.enum(["post","story","profile","world"]),contentId:z.string(),note:z.string().trim().max(1000).optional()}).safeParse(req.body);
   if(!parsed.success) return res.status(400).json({error:"Choose valid content to share."});
-  let worldId:string|null=null,visibility="public",preview="";
+  let worldId:string|null=null,visibility="public";
   if(parsed.data.contentType==="post"){
-    const item=db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId,visibility,content FROM posts WHERE id=?").get(parsed.data.contentId) as {id:string;ownerId:string;worldId:string|null;visibility:string;content:string}|undefined;
+    const item=db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId,visibility FROM posts WHERE id=?").get(parsed.data.contentId) as {id:string;ownerId:string;worldId:string|null;visibility:string}|undefined;
     if(!item||!canReadPost(userId,item)) return res.status(404).json({error:"Content not found."});
-    worldId=item.worldId;visibility=item.visibility;preview=item.content.slice(0,300);
+    worldId=item.worldId;visibility=item.visibility;
   } else if(parsed.data.contentType==="story"){
-    const item=db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId,audience AS visibility,content,expires_at AS expiresAt FROM stories WHERE id=?").get(parsed.data.contentId) as {id:string;ownerId:string;worldId:string|null;visibility:string;content:string;expiresAt:string}|undefined;
+    const item=db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId,audience AS visibility,expires_at AS expiresAt FROM stories WHERE id=?").get(parsed.data.contentId) as {id:string;ownerId:string;worldId:string|null;visibility:string;expiresAt:string}|undefined;
     if(!item||item.expiresAt<=now()||(item.visibility==="private"&&item.ownerId!==userId)||(item.worldId&&!world404(item.worldId,userId))) return res.status(404).json({error:"Content not found."});
-    worldId=item.worldId;visibility=item.visibility;preview=item.content.slice(0,300);
+    worldId=item.worldId;visibility=item.visibility;
   } else if(parsed.data.contentType==="world"){
-    const item=db.prepare("SELECT id,name,description FROM worlds WHERE id=?").get(parsed.data.contentId) as {id:string;name:string;description:string}|undefined;
+    const item=db.prepare("SELECT id FROM worlds WHERE id=?").get(parsed.data.contentId) as {id:string}|undefined;
     if(!item||!world404(item.id,userId)) return res.status(404).json({error:"Content not found."});
-    worldId=item.id;preview=item.name+" — "+item.description.slice(0,200);
+    worldId=item.id;
   } else {
-    const item=db.prepare("SELECT id,username,display_name AS displayName,bio FROM users WHERE id=?").get(parsed.data.contentId) as {id:string;username:string;displayName:string;bio:string}|undefined;
+    const item=db.prepare("SELECT id FROM users WHERE id=?").get(parsed.data.contentId) as {id:string}|undefined;
     if(!item) return res.status(404).json({error:"Content not found."});
-    preview="@"+item.username+" "+item.displayName+" "+item.bio;
   }
   const messageId=newId(),refId=newId(),stamp=now();
   db.transaction(()=>{
