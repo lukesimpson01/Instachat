@@ -257,6 +257,11 @@ try {
   }
   const activeSession = await call("/api/world-session");
   if (activeSession.session?.worldId !== world.worldId) throw new Error("Active world session was not persisted.");
+  const visitsAfterEntry = await call("/api/users/" + me.user.id + "/insights");
+  const visitedCharacterIds = new Set((visitsAfterEntry.profileVisitors ?? []).filter(item => item.viewerType === "character").map(item => item.id));
+  if (!visitedCharacterIds.has(c1.id) || !visitedCharacterIds.has(c2.id)) {
+    throw new Error("Entering a world did not seed main characters into the profile visitor list.");
+  }
   const firstExit = await call("/api/world-session/exit", { method: "POST", body: {} });
   if (!firstExit.saved || firstExit.savepoint?.counts?.posts < 1 || firstExit.savepoint?.counts?.messages < 1) {
     throw new Error("World exit did not save a checkpoint of posts and messages.");
