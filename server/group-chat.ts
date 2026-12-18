@@ -39,8 +39,8 @@ export async function runGroupChatBurst(conversationId:string,force=false) {
         participationMode:string;paused:number;worldId:string|null;
       }|undefined;
     if(!settings||(!force&&(settings.paused||!settings.autonomous))||!settings.worldId) return;
-    const worldIdValue=settings.worldId;
-    if(!worldIdValue) return;
+    const worldId=settings.worldId;
+    if(!worldId) return;
     const members=db.prepare(`SELECT c.id,c.owner_id AS ownerId,c.name,c.username,c.bio,c.personality_json AS personality,
       COALESCE(a.sociability,50) AS sociability,COALESCE(a.initiative,45) AS initiative,
       (SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id=? AND m.sender_type='character' AND m.sender_id=c.id) AS lastSpoke
