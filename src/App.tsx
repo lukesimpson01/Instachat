@@ -896,8 +896,51 @@ function SettingsPage({ providers, catalog, usage, onSaved, onDeleted }: {
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
   const [statusKind, setStatusKind] = useState<"ok" | "error" | "neutral">("neutral");
+  const [routing,setRouting] = useState<Record<string,{providerConfigId:string;model:string}>>({});
+  const [routingLoading,setRoutingLoading] = useState(false);
+  const [routingStatus,setRoutingStatus] = useState("");
+  const routingTasks=[
+    {id:"chat",label:"Character messages"},
+    {id:"social_decision",label:"Social decisions"},
+    {id:"comment",label:"Comments and replies"},
+    {id:"post",label:"Character posts"},
+    {id:"story",label:"Stories"},
+    {id:"memory",label:"Memory summaries"},
+    {id:"world_generation",label:"World generation"},
+    {id:"character_research",label:"Character research"},
+    {id:"personality_generation",label:"Personality creation"},
+    {id:"relationship_reasoning",label:"Relationship reasoning"},
+    {id:"image_verification",label:"Image verification"},
+    {id:"structured_output",label:"Structured output"}
+  ];
   const selected = catalog.find(item => item.id === providerId);
   const supportedModels = selected?.models ?? [];
+  useEffect(()=>{
+    let alive=true;
+    setRoutingLoading(true);
+    void api<{routes:Array<{task:string;providerConfigId:string|null;model:string|null}>}>("/settings/ai/routing")
+      .then(result=>{
+        if(!alive)return;
+        const next:Record<string,{providerConfigId:string;model:string}>={};
+        for(const route of result.routes) next[route.task]={providerConfigId:route.providerConfigId??"",model:route.model??""};
+        setRouting(next);
+      }).catch(err=>{if(alive)setRoutingStatus(err instanceof Error?err.message:"Could not load model routing.");})
+      .finally(()=>{if(alive)setRoutingLoading(false);});
+    return()=>{alive=false;};
+  },[]);
+  async function saveRouting(){
+    setRoutingLoading(true);setRoutingStatus("");
+    try{
+      const routes=routingTasks.map(task=>({
+        task:task.id,
+        providerConfigId:routing[task.id]?.providerConfigId||null,
+        model:routing[task.id]?.model.trim()||null
+      })).filter(route=>route.providerConfigId||route.model);
+      await post("/settings/ai/routing",{routes});
+      setRoutingStatus("Task routing saved. New AI requests will use these provider and model overrides.");
+    }catch(err){setRoutingStatus(err instanceof Error?err.message:"Could not save model routing.");}
+    finally{setRoutingLoading(false);}
+  }
   useEffect(() => {
     if (providerId === "deepseek") setModel("deepseek-flash");
     else if (providerId === "openai") setModel("gpt-4o-mini");
@@ -950,6 +993,21 @@ function SettingsPage({ providers, catalog, usage, onSaved, onDeleted }: {
         <div className="section-subheading"><h3>Saved providers</h3><span>{providers.length} configured</span></div>
         {providers.length === 0 ? <p className="muted small">No personal provider is saved. The server-side DeepSeek environment key can still be used as a fallback.</p> :
           providers.map(item => <div className="saved-provider" key={item.id}><div className="provider-status-icon"><KeyRound size={17} /></div><div className="saved-provider-copy"><strong>{item.label}{item.isDefault ? <span className="default-chip">Default</span> : null}</strong><span>{item.providerId} · {item.model} · {item.maskedKey}</span></div><button className="icon-button danger-hover" title="Remove provider" onClick={() => void remove(item.id)}><X size={17} /></button></div>)}
+        <div className="settings-divider" />
+        <div className="section-subheading"><h3>Per-task model routing</h3><span>Optional overrides</span></div>
+        <p className="muted small">Leave a row empty to use your default provider. Choose a saved provider to route only that task through it; a model override is optional.</p>
+        <div className="routing-list">
+          {routingTasks.map(task=><div className="routing-row" key={task.id}>
+            <strong>{task.label}</strong>
+            <select value={routing[task.id]?.providerConfigId??""} onChange={e=>setRouting(current=>({...current,[task.id]:{providerConfigId:e.target.value,model:current[task.id]?.model??""}}))}>
+              <option value="">Default provider</option>
+              {providers.map(item=><option key={item.id} value={item.id}>{item.label} · {item.model}</option>)}
+            </select>
+            <input value={routing[task.id]?.model??""} onChange={e=>setRouting(current=>({...current,[task.id]:{providerConfigId:current[task.id]?.providerConfigId??"",model:e.target.value}}))} placeholder="Model override (optional)"/>
+          </div>)}
+        </div>
+        <button className="secondary-button" disabled={routingLoading} onClick={()=>void saveRouting()}>{routingLoading?"Saving…":"Save task routing"}</button>
+        {routingStatus&&<p className="provider-status neutral">{routingStatus}</p>}
         <div className="settings-divider" />
         <div className="section-subheading"><h3>Recent model usage</h3><span>Successful requests</span></div>
         {usage.length === 0 ? <p className="muted small">Usage appears after the application makes an AI request.</p> :

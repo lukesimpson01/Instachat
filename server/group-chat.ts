@@ -53,6 +53,7 @@ export async function runGroupChatBurst(conversationId:string) {
     const max=Math.max(4,Math.min(7,settings.maxMessages||5));
     let lastSpeaker:string|null=null;
     let count=0;
+    let shouldContinue=true;
     for(let turn=0;turn<max;turn++){
       const history=db.prepare("SELECT sender_type AS senderType,sender_id AS senderId,content FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 14")
         .all(conversationId) as Array<{senderType:string;senderId:string;content:string}>;
@@ -103,8 +104,14 @@ export async function runGroupChatBurst(conversationId:string) {
       })();
       lastSpeaker=selected.id;
       count++;
+      shouldContinue=turn.continueConversation;
       if(!turn.continueConversation) break;
     }
+    const nextDelay=settings.pace==="slow"?15*60_000:settings.pace==="active"?2*60_000:5*60_000;
+    const nextRunAt=shouldContinue&&count>0&&settings.autonomous&&!settings.paused
+      ? new Date(Date.now()+nextDelay).toISOString() : null;
+    db.prepare("UPDATE group_chat_settings SET next_run_at=?,updated_at=? WHERE conversation_id=?")
+      .run(nextRunAt,now(),conversationId);
     db.prepare("UPDATE group_chat_runs SET status='completed',message_count=?,finished_at=? WHERE id=?")
       .run(count,now(),runId);
   } catch(error) {

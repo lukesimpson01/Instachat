@@ -29,7 +29,7 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
   let worldContext = "";
   let memoryContext = "";
   if (participant.worldId) {
-    const world = db.prepare("SELECT name,description,"current_date","current_time",day_number FROM worlds WHERE id=? AND owner_id=?")
+    const world = db.prepare('SELECT name,description,"current_date","current_time",day_number FROM worlds WHERE id=? AND owner_id=?')
       .get(participant.worldId, ownerId) as {
         name: string; description: string; current_date: string; current_time: string; day_number: number;
       } | undefined;
