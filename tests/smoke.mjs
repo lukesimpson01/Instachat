@@ -363,10 +363,11 @@ try {
 
   await call("/api/auth/logout", { method: "POST", body: {} });
   cookie = "";
-  const signedOut = await fetch(baseUrl + "/api/auth/me");
-  if (signedOut.status !== 401) throw new Error("Logout did not invalidate the session.");
+  const restoredSession = await fetch(baseUrl + "/api/auth/me");
+  const restoredSessionData = await restoredSession.json();
+  if (!restoredSession.ok || !restoredSessionData.user?.id) throw new Error("Local-first session did not restore automatically.");
 
-  process.stdout.write("InstaChat runtime smoke test passed: frontend, auth, posts, comments, profiles, stories, shared DMs, world entry/resume/exit savepoints, Godfather intro, shared-world membership, character messaging, generation and logout.\n");
+  process.stdout.write("InstaChat runtime smoke test passed: frontend, local-first session restore, posts, comments, world profiles and reuse, stories, shared DMs, world entry/resume/exit savepoints, Godfather intro, shared-world membership, character messaging and generation.\n");
 } catch (error) {
   process.stderr.write((error instanceof Error ? error.stack : String(error)) + "\n" + serverOutput);
   process.exitCode = 1;
