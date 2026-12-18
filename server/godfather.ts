@@ -6,7 +6,6 @@ import { adjustRelationship,relationshipLabel } from "./relationships.js";
 import { enqueueJob } from "./queue.js";
 import { addSoulDirective,promoteCharacter,ensureCharacterSoul,readCharacterSoul } from "./souls.js";
 import { knowledgeContext } from "./knowledge.js";
-import { addSoulDirective,promoteCharacter,ensureCharacterSoul } from "./souls.js";
 
 const stringField=()=>z.string().trim().min(1).max(32).regex(/^[A-Za-z0-9_.@ -]+$/);
 const ActionSchema=z.discriminatedUnion("type",[
