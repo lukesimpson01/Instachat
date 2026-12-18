@@ -8,7 +8,7 @@ export type ProviderId = "deepseek" | "openai" | "custom";
 export type ModelTask = "chat" | "social_decision" | "comment" | "post" | "story" | "memory" | "world_generation" | "character_research" | "personality_generation" | "relationship_reasoning" | "image_verification" | "structured_output";
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 export type ProviderInput = { providerId: ProviderId; label?: string; apiKey: string; baseUrl?: string; model: string; makeDefault?: boolean };
-type ProviderConfig = { id: string; providerId: ProviderId; apiKey: string; baseUrl: string; model: string };
+type ProviderConfig = { id: string; providerId: ProviderId; apiKey: string; baseUrl: string; model: string; routingModel?: boolean };
 
 const PROVIDERS: Record<ProviderId, { name: string; baseUrl: string }> = {
   deepseek: { name: "DeepSeek", baseUrl: "https://api.deepseek.com" },
@@ -52,26 +52,41 @@ function chatUrl(config: ProviderConfig): string {
   return config.baseUrl.replace(/\/$/, "") + (config.baseUrl.endsWith("/v1") ? "/chat/completions" : "/v1/chat/completions");
 }
 function modelForTask(config: ProviderConfig, task: ModelTask): string {
+  if(config.routingModel) return config.model;
   if (config.providerId !== "deepseek") return config.model;
   if (ROUTE_TO_PRO.has(task)) return process.env.DEEPSEEK_PRO_MODEL || "deepseek-v4-pro";
   if (task === "image_verification") return process.env.DEEPSEEK_FLASH_MODEL || "deepseek-flash";
   return config.model || process.env.DEEPSEEK_FLASH_MODEL || "deepseek-flash";
 }
 async function resolveConfig(userId: string, task: ModelTask): Promise<ProviderConfig> {
-  void task;
-  const row = db.prepare("SELECT id,provider_id,encrypted_api_key,base_url,model FROM ai_provider_configs WHERE user_id=? AND is_default=1 ORDER BY updated_at DESC LIMIT 1")
-    .get(userId) as { id: string; provider_id: string; encrypted_api_key: string; base_url: string; model: string } | undefined;
-  if (row) {
-    try { return { id: row.id, providerId: row.provider_id as ProviderId, apiKey: decryptSecret(row.encrypted_api_key), baseUrl: row.base_url, model: row.model }; }
-    catch { throw new ProviderError("The saved provider key could not be decrypted. Check PROVIDER_ENCRYPTION_KEY and re-save the key.", "SECRET_DECRYPTION_FAILED"); }
+  const route=db.prepare("SELECT provider_config_id AS providerConfigId,model FROM model_task_routing WHERE user_id=? AND task=?")
+    .get(userId,task) as {providerConfigId:string|null;model:string|null}|undefined;
+  const configRow=route?.providerConfigId
+    ? db.prepare("SELECT id,provider_id,encrypted_api_key,base_url,model FROM ai_provider_configs WHERE id=? AND user_id=?")
+        .get(route.providerConfigId,userId) as {id:string;provider_id:string;encrypted_api_key:string;base_url:string;model:string}|undefined
+    : db.prepare("SELECT id,provider_id,encrypted_api_key,base_url,model FROM ai_provider_configs WHERE user_id=? AND is_default=1 ORDER BY updated_at DESC LIMIT 1")
+        .get(userId) as {id:string;provider_id:string;encrypted_api_key:string;base_url:string;model:string}|undefined;
+  if(configRow) {
+    try {
+      return {
+        id:configRow.id,providerId:configRow.provider_id as ProviderId,
+        apiKey:decryptSecret(configRow.encrypted_api_key),baseUrl:configRow.base_url,
+        model:route?.model?.trim()||configRow.model,routingModel:Boolean(route?.model?.trim())
+      };
+    } catch {
+      throw new ProviderError("The saved provider key could not be decrypted. Check PROVIDER_ENCRYPTION_KEY and re-save the key.","SECRET_DECRYPTION_FAILED");
+    }
   }
-  if (process.env.DEEPSEEK_API_KEY) return {
-    id: "environment-deepseek", providerId: "deepseek", apiKey: process.env.DEEPSEEK_API_KEY,
-    baseUrl: process.env.DEEPSEEK_BASE_URL || PROVIDERS.deepseek.baseUrl,
-    model: process.env.DEEPSEEK_FLASH_MODEL || "deepseek-flash"
+  if(route?.providerConfigId) throw new ProviderError("The provider selected for this task no longer exists.","ROUTE_PROVIDER_MISSING");
+  if(route?.model) throw new ProviderError("A task-specific model is set but no valid provider is configured.","ROUTE_PROVIDER_MISSING");
+  if(process.env.DEEPSEEK_API_KEY) return {
+    id:"environment-deepseek",providerId:"deepseek",apiKey:process.env.DEEPSEEK_API_KEY,
+    baseUrl:process.env.DEEPSEEK_BASE_URL||PROVIDERS.deepseek.baseUrl,
+    model:process.env.DEEPSEEK_FLASH_MODEL||"deepseek-flash"
   };
-  throw new ProviderError("No AI provider is configured. Add a provider in Settings → AI & API or configure the server's DeepSeek environment fallback.", "PROVIDER_NOT_CONFIGURED");
+  throw new ProviderError("No AI provider is configured. Add a provider in Settings → AI & API or configure the server's DeepSeek environment fallback.","PROVIDER_NOT_CONFIGURED");
 }
+
 async function requestCompletion(config: ProviderConfig, task: ModelTask, messages: ChatMessage[], jsonMode = false) {
   const model = modelForTask(config, task);
   const started = Date.now();
@@ -158,4 +173,24 @@ export function usageSummary(userId: string) {
 }
 export function shortFingerprint(value: string) {
   return createHash("sha256").update(value).digest("hex").slice(0, 12);
+}
+
+export function modelRouting(userId:string) {
+  const rows=db.prepare("SELECT task,provider_config_id AS providerConfigId,model,updated_at AS updatedAt FROM model_task_routing WHERE user_id=? ORDER BY task").all(userId);
+  return {routes:rows,availableProviders:listProviders(userId)};
+}
+
+export function saveModelRouting(userId:string,routes:Array<{task:ModelTask;providerConfigId?:string|null;model?:string|null}>) {
+  const validTasks:ModelTask[]=["chat","social_decision","comment","post","story","memory","world_generation","character_research","personality_generation","relationship_reasoning","image_verification","structured_output"];
+  const upsert=db.prepare("INSERT INTO model_task_routing (user_id,task,provider_config_id,model,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id,task) DO UPDATE SET provider_config_id=excluded.provider_config_id,model=excluded.model,updated_at=excluded.updated_at");
+  const remove=db.prepare("DELETE FROM model_task_routing WHERE user_id=? AND task=?");
+  db.transaction(()=>{
+    for(const route of routes) {
+      if(!validTasks.includes(route.task)) throw new ProviderError("Unsupported model task.","INVALID_TASK");
+      if(route.providerConfigId && !db.prepare("SELECT 1 FROM ai_provider_configs WHERE id=? AND user_id=?").get(route.providerConfigId,userId)) throw new ProviderError("Provider configuration not found.","PROVIDER_NOT_FOUND");
+      if(!route.providerConfigId&&!route.model) remove.run(userId,route.task);
+      else upsert.run(userId,route.task,route.providerConfigId??null,route.model?.trim()||null,now());
+    }
+  })();
+  return modelRouting(userId);
 }

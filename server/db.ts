@@ -41,6 +41,353 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_generation_owner ON generation_jobs(owner_id,created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id,created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_memories_character ON character_memories(character_id,world_id,created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS world_members (
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'member',
+    status TEXT NOT NULL DEFAULT 'active',
+    joined_at TEXT NOT NULL,
+    PRIMARY KEY(world_id,user_id)
+  );
+  CREATE TABLE IF NOT EXISTS world_invites (
+    id TEXT PRIMARY KEY,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    invited_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    invited_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    responded_at TEXT,
+    UNIQUE(world_id,invited_user_id)
+  );
+  CREATE TABLE IF NOT EXISTS world_settings (
+    world_id TEXT PRIMARY KEY REFERENCES worlds(id) ON DELETE CASCADE,
+    settings_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS user_simulation_settings (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    settings_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS character_autonomy (
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    sociability REAL NOT NULL DEFAULT 50,
+    initiative REAL NOT NULL DEFAULT 45,
+    posting_frequency REAL NOT NULL DEFAULT 25,
+    comment_frequency REAL NOT NULL DEFAULT 35,
+    messaging_frequency REAL NOT NULL DEFAULT 30,
+    group_participation REAL NOT NULL DEFAULT 45,
+    preferred_topics_json TEXT NOT NULL DEFAULT '[]',
+    quiet_start TEXT,
+    quiet_end TEXT,
+    last_proactive_at TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(world_id,character_id)
+  );
+  CREATE TABLE IF NOT EXISTS background_jobs (
+    id TEXT PRIMARY KEY,
+    job_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    dedupe_key TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'queued',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 5,
+    available_at TEXT NOT NULL,
+    locked_at TEXT,
+    last_error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS character_observations (
+    id TEXT PRIMARY KEY,
+    event_id TEXT NOT NULL REFERENCES social_events(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    attention_score REAL NOT NULL,
+    action_taken TEXT NOT NULL DEFAULT 'ignore',
+    created_at TEXT NOT NULL,
+    UNIQUE(event_id,character_id)
+  );
+  CREATE TABLE IF NOT EXISTS social_event_deliveries (
+    event_id TEXT NOT NULL REFERENCES social_events(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attention_score REAL NOT NULL DEFAULT 0,
+    decision_json TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(event_id,character_id)
+  );
+  CREATE TABLE IF NOT EXISTS character_social_actions (
+    id TEXT PRIMARY KEY,
+    event_id TEXT REFERENCES social_events(id) ON DELETE SET NULL,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    action_type TEXT NOT NULL,
+    target_type TEXT,
+    target_id TEXT,
+    content TEXT,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS group_chat_settings (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    context TEXT NOT NULL DEFAULT '',
+    autonomous INTEGER NOT NULL DEFAULT 1,
+    pace TEXT NOT NULL DEFAULT 'balanced',
+    max_messages_per_burst INTEGER NOT NULL DEFAULT 5,
+    participation_mode TEXT NOT NULL DEFAULT 'participant',
+    paused INTEGER NOT NULL DEFAULT 0,
+    next_run_at TEXT,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS conversation_summaries (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    summary TEXT NOT NULL DEFAULT '',
+    unresolved_json TEXT NOT NULL DEFAULT '[]',
+    previous_topics_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS shared_content_references (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    content_type TEXT NOT NULL,
+    content_id TEXT NOT NULL,
+    world_id TEXT,
+    visibility TEXT NOT NULL,
+    created_by_type TEXT NOT NULL,
+    created_by_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS story_views (
+    story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    viewer_type TEXT NOT NULL,
+    viewer_id TEXT NOT NULL,
+    viewed_at TEXT NOT NULL,
+    PRIMARY KEY(story_id,viewer_type,viewer_id)
+  );
+  CREATE TABLE IF NOT EXISTS story_reactions (
+    story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    actor_type TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    reaction TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(story_id,actor_type,actor_id)
+  );
+  CREATE TABLE IF NOT EXISTS activities (
+    id TEXT PRIMARY KEY,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    created_by_type TEXT NOT NULL,
+    created_by_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    location TEXT,
+    starts_at TEXT,
+    status TEXT NOT NULL DEFAULT 'proposed',
+    outcome TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS activity_participants (
+    activity_id TEXT NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+    actor_type TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    response TEXT NOT NULL DEFAULT 'invited',
+    joined_at TEXT NOT NULL,
+    PRIMARY KEY(activity_id,actor_type,actor_id)
+  );
+  CREATE TABLE IF NOT EXISTS user_progression (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    xp INTEGER NOT NULL DEFAULT 0,
+    level INTEGER NOT NULL DEFAULT 1,
+    reputation INTEGER NOT NULL DEFAULT 0,
+    influence INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS character_progression (
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    xp INTEGER NOT NULL DEFAULT 0,
+    level INTEGER NOT NULL DEFAULT 1,
+    social_score INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(character_id,world_id)
+  );
+  CREATE TABLE IF NOT EXISTS experience_transactions (
+    id TEXT PRIMARY KEY,
+    actor_type TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    world_id TEXT,
+    source_type TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(actor_type,actor_id,source_type,source_id)
+  );
+  CREATE TABLE IF NOT EXISTS world_milestones (
+    id TEXT PRIMARY KEY,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    milestone_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    achieved_at TEXT NOT NULL,
+    UNIQUE(world_id,milestone_key)
+  );
+  CREATE TABLE IF NOT EXISTS fictional_investigations (
+    id TEXT PRIMARY KEY,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    target_name TEXT NOT NULL,
+    target_profile TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    suspicion INTEGER NOT NULL DEFAULT 0,
+    access_level INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS investigation_clues (
+    id TEXT PRIMARY KEY,
+    investigation_id TEXT NOT NULL REFERENCES fictional_investigations(id) ON DELETE CASCADE,
+    clue_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    hint TEXT NOT NULL DEFAULT '',
+    unlock_level INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    UNIQUE(investigation_id,clue_key)
+  );
+  CREATE TABLE IF NOT EXISTS investigation_progress (
+    investigation_id TEXT NOT NULL REFERENCES fictional_investigations(id) ON DELETE CASCADE,
+    clue_id TEXT NOT NULL REFERENCES investigation_clues(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'locked',
+    discovered_at TEXT,
+    PRIMARY KEY(investigation_id,clue_id)
+  );
+  CREATE TABLE IF NOT EXISTS assets (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    asset_type TEXT NOT NULL,
+    storage_key TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    attribution TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS model_task_routing (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    task TEXT NOT NULL,
+    provider_config_id TEXT REFERENCES ai_provider_configs(id) ON DELETE SET NULL,
+    model TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(user_id,task)
+  );
+
+  CREATE TABLE IF NOT EXISTS character_posts (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    visibility TEXT NOT NULL DEFAULT 'public',
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS character_post_likes (
+    post_id TEXT NOT NULL REFERENCES character_posts(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(post_id,character_id)
+  );
+  CREATE TABLE IF NOT EXISTS character_story_items (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    background TEXT NOT NULL DEFAULT '#1877F2',
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS character_post_comments (
+    id TEXT PRIMARY KEY,
+    post_id TEXT NOT NULL REFERENCES character_posts(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    parent_id TEXT REFERENCES character_post_comments(id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS character_comment_likes (
+    comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(comment_id,character_id)
+  );
+  CREATE TABLE IF NOT EXISTS group_chat_runs (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'queued',
+    message_count INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    started_at TEXT,
+    finished_at TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_character_posts_world ON character_posts(world_id,created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_character_stories_expiry ON character_story_items(expires_at);
+
+  CREATE TABLE IF NOT EXISTS character_likes (
+    post_id TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(post_id,character_id)
+  );
+  CREATE TABLE IF NOT EXISTS character_follow_preferences (
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    target_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(character_id,target_user_id,world_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_background_jobs_due ON background_jobs(status,available_at,created_at);
+  CREATE INDEX IF NOT EXISTS idx_social_deliveries_status ON social_event_deliveries(status,updated_at);
+  CREATE INDEX IF NOT EXISTS idx_character_autonomy_enabled ON character_autonomy(world_id,enabled);
+  CREATE INDEX IF NOT EXISTS idx_world_members_user ON world_members(user_id,status);
+  CREATE INDEX IF NOT EXISTS idx_activities_world ON activities(world_id,created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_world_invites_user ON world_invites(invited_user_id,status);
+
 `);
 export const now = () => new Date().toISOString();
 export const newId = () => randomUUID();
+
+function ensureColumn(table: string, definition: string) {
+  const column = definition.trim().split(/\s+/)[0];
+  const existing = db.pragma("table_info(" + table + ")") as Array<{ name: string }>;
+  if (!existing.some(item => item.name === column)) {
+    db.exec("ALTER TABLE " + table + " ADD COLUMN " + definition);
+  }
+}
+ensureColumn("character_memories", "memory_type TEXT NOT NULL DEFAULT 'social_interaction'");
+ensureColumn("character_memories", "details TEXT NOT NULL DEFAULT ''");
+ensureColumn("character_memories", "people_json TEXT NOT NULL DEFAULT '[]'");
+ensureColumn("character_memories", "confidence REAL NOT NULL DEFAULT 0.8");
+ensureColumn("character_memories", "privacy_scope TEXT NOT NULL DEFAULT 'world'");
+ensureColumn("character_memories", "scope_id TEXT");
+ensureColumn("character_memories", "last_referenced_at TEXT");
+ensureColumn("social_events", "processing_status TEXT NOT NULL DEFAULT 'queued'");
+ensureColumn("social_events", "processed_at TEXT");
+ensureColumn("comments", "actor_type TEXT NOT NULL DEFAULT 'user'");
+ensureColumn("comments", "actor_id TEXT");
+ensureColumn("posts", "actor_type TEXT NOT NULL DEFAULT 'user'");
+ensureColumn("posts", "actor_id TEXT");
+ensureColumn("notifications", "world_id TEXT");
+
+
+ensureColumn("investigation_clues", "solution TEXT NOT NULL DEFAULT ''");
+
+ensureColumn("character_autonomy", "last_post_at TEXT");

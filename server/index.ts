@@ -6,6 +6,8 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { router } from "./routes.js";
 import { resumePendingGenerations } from "./generation.js";
+import { extendedRouter } from "./extended-routes.js";
+import { startWorkers } from "./worker.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -25,6 +27,8 @@ app.use("/api/auth", rateLimit({
   legacyHeaders: false, message: { error: "Too many sign-in attempts. Please try again later." }
 }));
 app.use("/api", router);
+app.use("/api", extendedRouter);
+app.use("/uploads", express.static(resolve(process.env.UPLOAD_DIR ?? "./uploads"), { index: false, maxAge: process.env.NODE_ENV === "production" ? "7d" : 0 }));
 const distPath = resolve("dist");
 if (existsSync(distPath)) {
   app.use(express.static(distPath, { index: false, maxAge: process.env.NODE_ENV === "production" ? "1h" : 0 }));
@@ -39,4 +43,5 @@ const port = Number(process.env.PORT) || 3001;
 app.listen(port, () => {
   console.log("InstaChat API listening on port " + port);
   resumePendingGenerations();
+  startWorkers();
 });

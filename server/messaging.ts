@@ -1,5 +1,7 @@
 import { db, newId, now } from "./db.js";
 import { generateWithAI } from "./ai.js";
+import { adjustRelationship } from "./relationships.js";
+import { storeMemory } from "./memory.js";
 
 const activeReplies = new Set<string>();
 
@@ -13,7 +15,7 @@ export function enqueueCharacterReply(conversationId: string, ownerId: string) {
 
 async function generateCharacterReply(conversationId: string, ownerId: string) {
   const participant = db.prepare(
-    "SELECT cm.actor_id AS characterId,c.name,c.username,c.bio,c.personality_json AS personality,cv.world_id AS worldId,wc.local_context_json AS localContext FROM conversation_members cm JOIN characters c ON c.id=cm.actor_id JOIN conversations cv ON cv.id=cm.conversation_id LEFT JOIN world_characters wc ON wc.world_id=cv.world_id AND wc.character_id=c.id WHERE cm.conversation_id=? AND cm.actor_type='character' AND c.owner_id=? LIMIT 1"
+    "SELECT cm.actor_id AS characterId,c.name,c.username,c.bio,c.personality_json AS personality,cv.world_id AS worldId,wc.local_context_json AS localContext FROM conversation_members cm JOIN characters c ON c.id=cm.actor_id JOIN conversations cv ON cv.id=cm.conversation_id LEFT JOIN world_characters wc ON wc.world_id=cv.world_id AND wc.character_id=c.id WHERE cm.conversation_id=? AND cm.actor_type='character' AND ((cv.world_id IS NULL AND c.owner_id=?) OR (cv.world_id IS NOT NULL AND wc.character_id IS NOT NULL)) LIMIT 1"
   ).get(conversationId, ownerId) as {
     characterId: string; name: string; username: string; bio: string; personality: string; worldId: string | null; localContext: string | null;
   } | undefined;
@@ -27,7 +29,7 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
   let worldContext = "";
   let memoryContext = "";
   if (participant.worldId) {
-    const world = db.prepare("SELECT name,description,current_date,current_time,day_number FROM worlds WHERE id=? AND owner_id=?")
+    const world = db.prepare("SELECT name,description,"current_date","current_time",day_number FROM worlds WHERE id=? AND owner_id=?")
       .get(participant.worldId, ownerId) as {
         name: string; description: string; current_date: string; current_time: string; day_number: number;
       } | undefined;
@@ -38,10 +40,10 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
         "Simulated time: Day " + world.day_number + ", " + world.current_date + " at " + world.current_time + ".",
         "Character's local world context: " + JSON.stringify(local).slice(0, 1000)
       ].join(" ");
-      const memories = db.prepare("SELECT summary FROM character_memories WHERE character_id=? AND world_id=? ORDER BY importance DESC, emotional_weight DESC, created_at DESC LIMIT 8")
-        .all(participant.characterId, participant.worldId) as Array<{ summary: string }>;
+      const memories = db.prepare("SELECT summary FROM character_memories WHERE character_id=? AND world_id=? AND (privacy_scope='world' OR (privacy_scope='conversation' AND scope_id=?)) ORDER BY importance DESC,emotional_weight DESC,created_at DESC LIMIT 8")
+        .all(participant.characterId, participant.worldId, conversationId) as Array<{ summary: string }>;
       memoryContext = memories.length
-        ? "Relevant memories from this world only: " + memories.map(memory => "- " + memory.summary).join("\n")
+        ? "Relevant memories available to this character in this world or this exact conversation: " + memories.map(memory => "- " + memory.summary).join("\n")
         : "";
     }
   }
@@ -85,10 +87,16 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
       db.prepare("INSERT INTO social_events (id,world_id,actor_type,actor_id,event_type,entity_id,visibility,metadata_json,created_at) VALUES(?,?,'character',?,'dm.received',?,'private','{}',?)")
         .run(newId(), participant.worldId, participant.characterId, messageId, stamp);
       if (participant.worldId) {
-        db.prepare("INSERT INTO character_memories (id,character_id,world_id,summary,source_type,source_id,importance,emotional_weight,created_at) VALUES(?,?,?,?,?,?,?, ?,?)")
-          .run(newId(), participant.characterId, participant.worldId,
-            "The user said: " + latestUserMessage.slice(0, 180) + " The character replied: " + content.slice(0, 180),
-            "private_conversation", messageId, 0.45, 0.2, stamp);
+        adjustRelationship({
+          worldId:participant.worldId,characterId:participant.characterId,targetId:"user:"+ownerId,
+          friendship:.35,trust:.2,respect:.15
+        });
+        storeMemory({
+          characterId:participant.characterId,worldId:participant.worldId,
+          summary:"The user said: "+latestUserMessage.slice(0,180)+" The character replied: "+content.slice(0,180),
+          memoryType:"private_conversation",sourceType:"private_conversation",sourceId:messageId,
+          importance:.45,emotionalWeight:.2,privacyScope:"conversation",scopeId:conversationId
+        });
       }
     })();
   } catch (error) {

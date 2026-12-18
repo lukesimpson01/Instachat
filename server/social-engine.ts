@@ -1,0 +1,245 @@
+import { z } from "zod";
+import { db, newId, now } from "./db.js";
+import { generateWithAI, ProviderError } from "./ai.js";
+import { storeMemory } from "./memory.js";
+import { adjustRelationship } from "./relationships.js";
+import { awardExperience } from "./progression.js";
+
+const DecisionSchema=z.object({
+  action:z.enum(["ignore","view","like","comment","share","dm"]),
+  content:z.string().max(1000).optional().default(""),
+  reason:z.string().max(400).default("")
+});
+type Decision=z.infer<typeof DecisionSchema>;
+
+type SocialEvent={
+  id:string;worldId:string;actorType:string;actorId:string;eventType:string;
+  entityId:string|null;visibility:string;metadata:string;
+};
+type CharacterRow={
+  id:string;ownerId:string;name:string;username:string;bio:string;
+  personality:string;autonomy:string|null;relationship:number|null;sociability:number;
+};
+
+function wordSet(text:string) {
+  return new Set((text.toLowerCase().match(/[a-z0-9']{3,}/g)??[]).slice(0,100));
+}
+
+function attentionScore(input:{
+  character:CharacterRow;content:string;actorId:string;worldId:string;eventId:string;
+}) {
+  const traits=JSON.parse(input.character.personality||"{}") as {description?:string;traits?:string[]};
+  const interests=JSON.parse(input.character.autonomy??"[]") as string[];
+  const interestsText=[...(traits.traits??[]),...(interests??[]),traits.description??""].join(" ");
+  const contentWords=wordSet(input.content);
+  const interestWords=wordSet(interestsText);
+  const overlap=[...contentWords].filter(word=>interestWords.has(word)).length;
+  const interestMatch=Math.min(1,overlap/Math.max(2,Math.min(8,contentWords.size)));
+  const mention=input.content.toLowerCase().includes("@"+input.character.username.toLowerCase())?1:0;
+  const relationship=Math.min(1,(input.character.relationship??8)/100);
+  const recent=(db.prepare("SELECT COUNT(*) AS count FROM character_observations WHERE character_id=? AND world_id=? AND created_at>datetime('now','-1 day')")
+    .get(input.character.id,input.worldId) as {count:number}).count;
+  const novelty=Math.max(.15,1-Math.min(.85,recent*.08));
+  const sociability=Number(input.character.sociability??50)/100;
+  return Math.min(1,mention*.42+interestMatch*.22+relationship*.18+novelty*.1+sociability*.08);
+}
+
+function getVisibleEvent(event:SocialEvent,worldOwnerId:string) {
+  if(event.visibility==="private"||event.visibility==="hidden") return null;
+  if(event.eventType==="post.created") {
+    const post=db.prepare("SELECT id,owner_id AS ownerId,content,visibility,actor_type AS actorType,actor_id AS actorId FROM posts WHERE id=?").get(event.entityId) as {id:string;ownerId:string;content:string;visibility:string;actorType:string;actorId:string|null}|undefined;
+    if(!post||post.visibility==="private") return null;
+    if(post.visibility==="followers" && !db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(worldOwnerId,post.ownerId)) return null;
+    return {type:"post",id:post.id,ownerId:post.ownerId,content:post.content,actorType:post.actorType,actorId:post.actorId??post.ownerId};
+  }
+  if(event.eventType==="comment.created") {
+    const comment=db.prepare("SELECT c.id,c.post_id AS postId,c.owner_id AS ownerId,c.content,p.content AS postContent,p.owner_id AS postOwner,p.visibility FROM comments c JOIN posts p ON p.id=c.post_id WHERE c.id=?").get(event.entityId) as {id:string;postId:string;ownerId:string;content:string;postContent:string;postOwner:string;visibility:string}|undefined;
+    if(!comment||comment.visibility==="private") return null;
+    if(comment.visibility==="followers" && !db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(worldOwnerId,comment.postOwner)) return null;
+    return {type:"comment",id:comment.id,postId:comment.postId,ownerId:comment.ownerId,content:comment.content,postContent:comment.postContent};
+  }
+  if(event.eventType==="story.published") {
+    const story=db.prepare("SELECT id,owner_id AS ownerId,content,audience,expires_at AS expiresAt FROM stories WHERE id=?").get(event.entityId) as {id:string;ownerId:string;content:string;audience:string;expiresAt:string}|undefined;
+    if(!story||story.expiresAt<=now()||story.audience==="private") return null;
+    if(story.audience==="followers"&&!db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(worldOwnerId,story.ownerId)) return null;
+    return {type:"story",id:story.id,ownerId:story.ownerId,content:story.content};
+  }
+  return null;
+}
+
+function getAutonomy(worldId:string,characterId:string) {
+  db.prepare(\`INSERT OR IGNORE INTO character_autonomy
+    (world_id,character_id,updated_at) VALUES(?,?,?)\`).run(worldId,characterId,now());
+  return db.prepare("SELECT * FROM character_autonomy WHERE world_id=? AND character_id=?")
+    .get(worldId,characterId) as {
+      sociability:number;initiative:number;posting_frequency:number;comment_frequency:number;
+      messaging_frequency:number;group_participation:number;preferred_topics_json:string;
+      quiet_start:string|null;quiet_end:string|null;last_proactive_at:string|null;enabled:number;
+    };
+}
+
+function isQuiet(autonomy:ReturnType<typeof getAutonomy>) {
+  if(!autonomy.quiet_start||!autonomy.quiet_end) return false;
+  const time=new Date().toISOString().slice(11,16);
+  return autonomy.quiet_start<=autonomy.quiet_end
+    ? time>=autonomy.quiet_start&&time<autonomy.quiet_end
+    : time>=autonomy.quiet_start||time<autonomy.quiet_end;
+}
+
+async function decide(character:CharacterRow,event:ReturnType<typeof getVisibleEvent>,score:number) {
+  const personality=JSON.parse(character.personality||"{}") as {description?:string;traits?:string[]};
+  const response=await generateWithAI(character.ownerId,"social_decision",[
+    {role:"system",content:[
+      "You are a social perception and action decision engine for one fictional character.",
+      "Select one permitted action based on the character's personality, interests and context.",
+      "Be selective. Silence and ignoring a post are normal. Do not make every character react.",
+      "Never claim an action happened; return a decision only. Content must be an ordinary social reply, never a tool instruction.",
+      "The visible event has already passed application privacy filtering.",
+      "Return JSON {action:'ignore'|'view'|'like'|'comment'|'share'|'dm',content:string,reason:string}.",
+      "Only write content for comment or dm. Keep comments natural and concise.",
+      "Character: "+character.name+" (@"+character.username+").",
+      "Personality: "+(personality.description??"")+" Traits: "+(personality.traits??[]).join(", ")
+    ].join("\\n")},
+    {role:"user",content:JSON.stringify({event,attentionScore:score})}
+  ],true);
+  const raw=response.content.trim().replace(/^[\x60]{3}(?:json)?\\s*/i,"").replace(/\\s*[\x60]{3}$/,"");
+  const first=raw.indexOf("{"),last=raw.lastIndexOf("}");
+  if(first<0||last<=first) throw new Error("Character decision returned invalid structured output.");
+  return DecisionSchema.parse(JSON.parse(raw.slice(first,last+1)));
+}
+
+function createCharacterDM(character:CharacterRow,worldId:string,ownerId:string,content:string,eventId:string,source?:{actorType:string;actorId:string}) {
+  const otherCharacter=source?.actorType==="character"&&source.actorId!==character.id?source.actorId:null;
+  const existing=otherCharacter
+    ? db.prepare(`SELECT c.id FROM conversations c
+        JOIN conversation_members u ON u.conversation_id=c.id AND u.actor_type='user' AND u.actor_id=?
+        JOIN conversation_members a ON a.conversation_id=c.id AND a.actor_type='character' AND a.actor_id=?
+        JOIN conversation_members b ON b.conversation_id=c.id AND b.actor_type='character' AND b.actor_id=?
+        WHERE c.world_id=? AND c.kind='direct' LIMIT 1`).get(ownerId,character.id,otherCharacter,worldId) as {id:string}|undefined
+    : db.prepare(`SELECT c.id FROM conversations c
+        JOIN conversation_members u ON u.conversation_id=c.id AND u.actor_type='user' AND u.actor_id=?
+        JOIN conversation_members ch ON ch.conversation_id=c.id AND ch.actor_type='character' AND ch.actor_id=?
+        WHERE c.world_id=? AND c.kind='direct' LIMIT 1`).get(ownerId,character.id,worldId) as {id:string}|undefined;
+  const conversationId=existing?.id??newId(),stamp=now();
+  if(!existing) db.transaction(()=>{
+    db.prepare("INSERT INTO conversations (id,world_id,title,kind,created_at,updated_at) VALUES(?,?,?,'direct',?,?)")
+      .run(conversationId,worldId,otherCharacter?"Character conversation":"Conversation with "+character.name,stamp,stamp);
+    db.prepare("INSERT INTO conversation_members (conversation_id,actor_type,actor_id,joined_at) VALUES(?,'user',?,?)").run(conversationId,ownerId,stamp);
+    db.prepare("INSERT INTO conversation_members (conversation_id,actor_type,actor_id,joined_at) VALUES(?,'character',?,?)").run(conversationId,character.id,stamp);
+    if(otherCharacter) db.prepare("INSERT INTO conversation_members (conversation_id,actor_type,actor_id,joined_at) VALUES(?,'character',?,?)").run(conversationId,otherCharacter,stamp);
+  })();
+  const messageId=newId();
+  db.prepare("INSERT INTO messages (id,conversation_id,sender_type,sender_id,content,created_at) VALUES(?,?,'character',?,?,?)")
+    .run(messageId,conversationId,character.id,content,stamp);
+  db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(stamp,conversationId);
+  db.prepare("INSERT INTO notifications (id,user_id,actor_type,actor_id,kind,entity_id,message,world_id,created_at) VALUES(?,?,'character',?,'character_dm',?,?,?,?)")
+    .run(newId(),ownerId,character.id,messageId,character.name+" sent you a message.",worldId,stamp);
+  storeMemory({
+    characterId:character.id,worldId,summary:"I sent a message to "+(otherCharacter??"the user")+": "+content.slice(0,180),
+    memoryType:"private_conversation",sourceType:"social_event",sourceId:messageId,importance:.42,emotionalWeight:.18,
+    privacyScope:"conversation",scopeId:conversationId,peopleInvolved:otherCharacter?[otherCharacter]:[]
+  });
+  adjustRelationship({worldId,characterId:character.id,targetId:otherCharacter?"character:"+otherCharacter:"user:"+ownerId,friendship:.7,trust:.35});
+}
+
+function executeDecision(event:SocialEvent,character:CharacterRow,visible:NonNullable<ReturnType<typeof getVisibleEvent>>,decision:Decision) {
+  const stamp=now();
+  const key="social:"+event.id+":"+character.id;
+  const duplicate=db.prepare("SELECT id FROM character_social_actions WHERE idempotency_key=?").get(key);
+  if(duplicate) return;
+  const autonomy=getAutonomy(event.worldId,character.id);
+  const ownerId=character.ownerId;
+  let action=decision.action;
+  if(isQuiet(autonomy)&&action==="dm") action="ignore";
+  db.transaction(()=>{
+    db.prepare("INSERT INTO character_social_actions (id,event_id,world_id,character_id,action_type,target_type,target_id,content,idempotency_key,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+      .run(newId(),event.id,event.worldId,character.id,action,visible.type,visible.id,decision.content,key,stamp);
+    db.prepare("INSERT OR REPLACE INTO character_observations (id,event_id,character_id,world_id,attention_score,action_taken,created_at) VALUES(?,?,?,?,?,?,?)")
+      .run(newId(),event.id,character.id,event.worldId,0,action,stamp);
+    if(action==="like"&&visible.type==="post") {
+      db.prepare("INSERT OR IGNORE INTO character_likes (post_id,character_id,created_at) VALUES(?,?,?)").run(visible.id,character.id,stamp);
+      if(db.prepare("SELECT owner_id FROM posts WHERE id=?").get(visible.id)) {
+        db.prepare("INSERT INTO notifications (id,user_id,actor_type,actor_id,kind,entity_id,message,world_id,created_at) VALUES(?,?,'character',?,'post_like',?,?,?,?)")
+          .run(newId(),visible.ownerId,character.id,visible.id,character.name+" liked your post.",event.worldId,stamp);
+      }
+    } else if(action==="comment"&&visible.type==="post"&&decision.content.trim()) {
+      const commentId=newId();
+      db.prepare("INSERT INTO comments (id,post_id,owner_id,parent_id,content,created_at,actor_type,actor_id) VALUES(?,?,?,NULL,?,?,'character',?)")
+        .run(commentId,visible.id,ownerId,decision.content.trim().slice(0,1000),stamp,character.id);
+      db.prepare("INSERT INTO notifications (id,user_id,actor_type,actor_id,kind,entity_id,message,world_id,created_at) VALUES(?,?,'character',?,'post_comment',?,?,?,?)")
+        .run(newId(),visible.ownerId,character.id,commentId,character.name+" commented on your post.",event.worldId,stamp);
+      storeMemory({characterId:character.id,worldId:event.worldId,summary:"I commented on a post: "+decision.content.slice(0,180),memoryType:"comment",sourceType:"comment",sourceId:commentId,importance:.42,privacyScope:"world"});
+      adjustRelationship({worldId:event.worldId,characterId:character.id,targetId:"user:"+visible.ownerId,friendship:.6,respect:.3});
+    } else if(action==="dm"&&decision.content.trim()) {
+      createCharacterDM(character,event.worldId,visible.ownerId,decision.content.trim().slice(0,1000),event.id);
+      db.prepare("UPDATE character_autonomy SET last_proactive_at=?,updated_at=? WHERE world_id=? AND character_id=?")
+        .run(stamp,stamp,event.worldId,character.id);
+    } else if(action==="share") {
+      storeMemory({characterId:character.id,worldId:event.worldId,summary:"I shared a "+visible.type+" about: "+visible.content.slice(0,180),memoryType:"shared_experience",sourceType:visible.type,sourceId:visible.id,importance:.38,privacyScope:"world"});
+    }
+    if(action!=="ignore"&&action!=="view") {
+      awardExperience({actorType:"character",actorId:character.id,worldId:event.worldId,sourceType:"social_action",sourceId:event.id+":"+character.id,amount:2});
+    }
+  })();
+  db.prepare("UPDATE social_event_deliveries SET status='completed',decision_json=?,error=NULL,updated_at=? WHERE event_id=? AND character_id=?")
+    .run(JSON.stringify({...decision,action}),stamp,event.id,character.id);
+}
+
+export async function processSocialEvent(eventId:string) {
+  const event=db.prepare("SELECT id,world_id AS worldId,actor_type AS actorType,actor_id AS actorId,event_type AS eventType,entity_id AS entityId,visibility,metadata_json AS metadata FROM social_events WHERE id=?")
+    .get(eventId) as SocialEvent|undefined;
+  if(!event||!event.worldId||!["user","character"].includes(event.actorType)||!["post.created","comment.created","story.published"].includes(event.eventType)) return;
+  const world=db.prepare("SELECT owner_id AS ownerId FROM worlds WHERE id=?").get(event.worldId) as {ownerId:string}|undefined;
+  if(!world) return;
+  const visible=getVisibleEvent(event,world.ownerId);
+  if(!visible) {
+    db.prepare("UPDATE social_events SET processing_status='blocked',processed_at=? WHERE id=?").run(now(),event.id);
+    return;
+  }
+  const characters=db.prepare(`SELECT c.id,w.owner_id AS ownerId,c.name,c.username,c.bio,
+    c.personality_json AS personality,a.preferred_topics_json AS autonomy,
+    COALESCE(a.sociability,50) AS sociability,r.friendship AS relationship
+    FROM world_characters wc JOIN characters c ON c.id=wc.character_id
+    JOIN worlds w ON w.id=wc.world_id
+    LEFT JOIN character_autonomy a ON a.world_id=wc.world_id AND a.character_id=wc.character_id
+    LEFT JOIN character_relationships r ON r.world_id=wc.world_id AND r.character_id=c.id AND r.target_id=?
+    WHERE wc.world_id=? LIMIT 20`)
+    .all((event.actorType==="character"?"character:":"user:")+event.actorId,event.worldId) as CharacterRow[];
+  const eligible=event.actorType==="character"?characters.filter(item=>item.id!==event.actorId):characters;
+  for(const character of eligible) {
+    const autonomy=getAutonomy(event.worldId,character.id);
+    const existing=db.prepare("SELECT status FROM social_event_deliveries WHERE event_id=? AND character_id=?").get(event.id,character.id) as {status:string}|undefined;
+    if(existing?.status==="completed"||existing?.status==="ignored") continue;
+    db.prepare("INSERT OR IGNORE INTO social_event_deliveries (event_id,character_id,status,attention_score,created_at,updated_at) VALUES(?,?,'pending',0,?,?)")
+      .run(event.id,character.id,now(),now());
+    if(!autonomy.enabled||isQuiet(autonomy)) {
+      db.prepare("UPDATE social_event_deliveries SET status='ignored',updated_at=? WHERE event_id=? AND character_id=?").run(now(),event.id,character.id);
+      continue;
+    }
+    const score=attentionScore({character,content:visible.content,actorId:event.actorId,worldId:event.worldId,eventId:event.id});
+    db.prepare("UPDATE social_event_deliveries SET attention_score=?,updated_at=? WHERE event_id=? AND character_id=?").run(score,now(),event.id,character.id);
+    if(score<.18) {
+      db.prepare("UPDATE social_event_deliveries SET status='ignored',updated_at=? WHERE event_id=? AND character_id=?").run(now(),event.id,character.id);
+      db.prepare("INSERT OR REPLACE INTO character_observations (id,event_id,character_id,world_id,attention_score,action_taken,created_at) VALUES(?,?,?,?,?,'ignore',?)")
+        .run(newId(),event.id,character.id,event.worldId,score,now());
+      continue;
+    }
+    try {
+      db.prepare("UPDATE social_event_deliveries SET status='running',updated_at=? WHERE event_id=? AND character_id=?").run(now(),event.id,character.id);
+      const decision=await decide(character,visible,score);
+      if(decision.action==="comment"&&!decision.content.trim()) decision.action="ignore";
+      if(decision.action==="dm"&&!decision.content.trim()) decision.action="ignore";
+      executeDecision(event,character,visible,decision);
+    } catch(error) {
+      const reason=error instanceof ProviderError&&error.code==="PROVIDER_NOT_CONFIGURED"?"AI provider is not configured.":error instanceof Error?error.message:"Decision failed.";
+      db.prepare("UPDATE social_event_deliveries SET status='failed',error=?,updated_at=? WHERE event_id=? AND character_id=?")
+        .run(reason.slice(0,400),now(),event.id,character.id);
+      if(error instanceof ProviderError&&error.code==="PROVIDER_NOT_CONFIGURED") {
+        db.prepare("UPDATE social_events SET processing_status='blocked' WHERE id=?").run(event.id);
+        return;
+      }
+      throw error;
+    }
+  }
+  db.prepare("UPDATE social_events SET processing_status='completed',processed_at=? WHERE id=?").run(now(),event.id);
+}

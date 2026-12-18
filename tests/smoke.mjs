@@ -153,6 +153,93 @@ try {
   const worldDetail = await call("/api/worlds/" + world.worldId);
   if (!worldDetail.world?.name) throw new Error("Persisted world could not be loaded.");
 
+  const simulation = await call("/api/settings/simulation");
+  if (!simulation.settings?.autonomyEnabled) throw new Error("Simulation settings did not load defaults.");
+  await call("/api/settings/simulation", { method: "PATCH", body: { socialFrequency: "low", proactiveDMs: false } });
+  await call("/api/worlds/" + world.worldId + "/settings", { method: "PATCH", body: { clockEnabled: true, realMinutesPerGameHour: 60 } });
+
+  const c1 = await call("/api/characters", { method: "POST", body: {
+    name: "CI Character One", username: "ci_character_" + String(process.pid),
+    bio: "A fictional character used in a test.", personality: "Friendly, curious and thoughtful."
+  }});
+  const c2 = await call("/api/characters", { method: "POST", body: {
+    name: "CI Character Two", username: "ci_character_two_" + String(process.pid),
+    bio: "Another fictional character used in a test.", personality: "Dry humour and a calm personality."
+  }});
+  await call("/api/worlds/" + world.worldId + "/characters", { method: "POST", body: { characterId: c1.id } });
+  await call("/api/worlds/" + world.worldId + "/characters", { method: "POST", body: { characterId: c2.id } });
+
+  const autonomy = await call("/api/worlds/" + world.worldId + "/characters/" + c1.id + "/autonomy");
+  if (!autonomy.autonomy) throw new Error("Character autonomy defaults were not created.");
+  await call("/api/worlds/" + world.worldId + "/characters/" + c1.id + "/autonomy", {
+    method: "PATCH", body: { sociability: 61, initiative: 42, preferredTopics: ["music", "university"] }
+  });
+  await call("/api/worlds/" + world.worldId + "/characters/" + c1.id + "/relationships");
+  await call("/api/characters/" + c1.id + "/memories?worldId=" + world.worldId);
+  await call("/api/characters/" + c1.id + "/memories/search", {
+    method: "POST", body: { worldId: world.worldId, query: "first conversation" }
+  });
+
+  const group = await call("/api/group-chats", { method: "POST", body: {
+    worldId: world.worldId, title: "CI Group Chat",
+    context: "Two fictional friends chatting after class.",
+    characterIds: [c1.id, c2.id], autonomous: false, pace: "balanced",
+    maxMessages: 5, participationMode: "participant"
+  }});
+  const groups = await call("/api/group-chats");
+  if (!groups.groups?.some(item => item.id === group.id)) throw new Error("Group chat did not persist.");
+  await call("/api/group-chats/" + group.id);
+  await call("/api/group-chats/" + group.id, { method: "PATCH", body: { paused: true, pace: "slow" } });
+
+  const activity = await call("/api/worlds/" + world.worldId + "/activities", {
+    method: "POST", body: { title: "CI coffee meetup", description: "A fictional test activity.", characterIds: [c1.id] }
+  });
+  const activityList = await call("/api/worlds/" + world.worldId + "/activities");
+  if (!activityList.activities?.some(item => item.id === activity.id)) throw new Error("Activity did not persist.");
+  await call("/api/activities/" + activity.id + "/complete", { method: "POST", body: { outcome: "The characters met for coffee." }});
+
+  const investigation = await call("/api/worlds/" + world.worldId + "/investigations", {
+    method: "POST", body: { title: "CI fictional investigation", targetName: "The Blue Lantern", targetProfile: "A fictional target created only for this test." }
+  });
+  const investigationDetail = await call("/api/investigations/" + investigation.id);
+  const firstClue = investigationDetail.clues?.[0];
+  if (!firstClue) throw new Error("Investigation clues were not created.");
+  await call("/api/investigations/" + investigation.id + "/clues/" + firstClue.id + "/solve", {
+    method: "POST", body: { answer: "north station" }
+  });
+  const progression = await call("/api/progression");
+  if (!progression.progression) throw new Error("Progression profile was not initialised.");
+
+  const tinyPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S3sAAAAASUVORK5CYII=";
+  const asset = await call("/api/assets/upload", { method: "POST", body: {
+    mimeType: "image/png", dataBase64: tinyPng, targetType: "character", targetId: c1.id, attribution: "CI test asset"
+  }});
+  const assetResponse = await fetch(baseUrl + asset.url);
+  if (!assetResponse.ok) throw new Error("Uploaded avatar asset was not served.");
+  await call("/api/assets/" + asset.assetId, { method: "DELETE" });
+
+  const friendRegistration = await fetch(baseUrl + "/api/auth/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "ci_friend_" + String(process.pid), displayName: "CI Friend", password: "a-long-password-456" })
+  });
+  if (friendRegistration.status !== 201) throw new Error("Second account registration failed.");
+  const friendCookie = (friendRegistration.headers.getSetCookie?.()[0] ?? friendRegistration.headers.get("set-cookie") ?? "").split(";")[0];
+  if (!friendCookie) throw new Error("Second account did not receive a session.");
+  const invite = await call("/api/worlds/" + world.worldId + "/invites", {
+    method: "POST", body: { username: "ci_friend_" + String(process.pid) }
+  });
+  const pendingInvites = await fetch(baseUrl + "/api/world-invites", { headers: { Cookie: friendCookie }});
+  const inviteList = await pendingInvites.json();
+  if (!inviteList.invites?.some(item => item.id === invite.inviteId)) throw new Error("World invitation was not delivered.");
+  const accepted = await fetch(baseUrl + "/api/world-invites/" + invite.inviteId + "/respond", {
+    method: "POST", headers: { Cookie: friendCookie, "Content-Type": "application/json" }, body: JSON.stringify({ accept: true })
+  });
+  if (!accepted.ok) throw new Error("World invitation could not be accepted.");
+  const friendWorlds = await fetch(baseUrl + "/api/worlds", { headers: { Cookie: friendCookie }});
+  const friendWorldList = await friendWorlds.json();
+  if (!friendWorldList.worlds?.some(item => item.id === world.worldId)) throw new Error("Accepted shared world was not visible to its member.");
+
   const profile = await call("/api/profile", {
     method: "PATCH",
     body: { displayName: "Updated CI User", bio: "Profile smoke test.", avatarUrl: null }
