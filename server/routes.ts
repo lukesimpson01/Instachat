@@ -135,7 +135,43 @@ router.get("/posts/:id", (req, res) => {
     LEFT JOIN characters ch ON c.actor_type='character' AND ch.id=c.actor_id
     WHERE c.post_id=? ORDER BY c.created_at ASC LIMIT 60
   `).all(req.params.id);
+  const session=db.prepare("SELECT world_id AS worldId FROM user_world_sessions WHERE user_id=?").get(userId) as {worldId:string|null}|undefined;
+  db.prepare("INSERT INTO post_views (post_id,viewer_type,viewer_id,viewed_at) VALUES(?,'user',?,?) ON CONFLICT(post_id,viewer_type,viewer_id) DO UPDATE SET viewed_at=excluded.viewed_at")
+    .run(req.params.id,userId,now());
+  if(session?.worldId){
+    db.prepare("INSERT INTO profile_views (target_user_id,world_id,viewer_type,viewer_id,first_viewed_at,last_viewed_at) VALUES(?,?, 'user',?,?,?) ON CONFLICT(target_user_id,world_id,viewer_type,viewer_id) DO UPDATE SET last_viewed_at=excluded.last_viewed_at")
+      .run(postItem.ownerId,session.worldId,userId,now(),now());
+  }
   res.json({post:postItem,comments});
+});
+
+router.get("/posts/:id/likes",(req,res)=>{
+  const userId=authenticatedId(req);
+  const post=db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId,visibility FROM posts WHERE id=?").get(req.params.id) as {id:string;ownerId:string;worldId:string|null;visibility:string}|undefined;
+  if(!post||!canReadPost(userId,post))return res.status(404).json({error:"Post not found."});
+  const likes=db.prepare(`SELECT actorType,id,username,displayName,avatarUrl,role,createdAt FROM (
+    SELECT 'user' AS actorType,u.id,u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl,'user' AS role,l.created_at AS createdAt
+    FROM post_likes l JOIN users u ON u.id=l.user_id WHERE l.post_id=?
+    UNION ALL
+    SELECT 'character' AS actorType,c.id,c.username,c.name AS displayName,c.avatar_url AS avatarUrl,wc.role AS role,l.created_at AS createdAt
+    FROM character_likes l JOIN characters c ON c.id=l.character_id LEFT JOIN world_characters wc ON wc.world_id=? AND wc.character_id=c.id WHERE l.post_id=?
+  ) ORDER BY CASE role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,createdAt DESC`)
+    .all(req.params.id,post.worldId,req.params.id);
+  res.json({likes});
+});
+router.get("/posts/:id/views",(req,res)=>{
+  const userId=authenticatedId(req);
+  const post=db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId,visibility FROM posts WHERE id=?").get(req.params.id) as {id:string;ownerId:string;worldId:string|null;visibility:string}|undefined;
+  if(!post||post.ownerId!==userId||!canReadPost(userId,post))return res.status(404).json({error:"Post insights not found."});
+  const views=db.prepare(`SELECT viewerType,id,username,displayName,avatarUrl,role,viewedAt FROM (
+    SELECT 'user' AS viewerType,u.id,u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl,'user' AS role,v.viewed_at AS viewedAt
+    FROM post_views v JOIN users u ON v.viewer_type='user' AND u.id=v.viewer_id WHERE v.post_id=?
+    UNION ALL
+    SELECT 'character' AS viewerType,c.id,c.username,c.name AS displayName,c.avatar_url AS avatarUrl,wc.role AS role,v.viewed_at AS viewedAt
+    FROM post_views v JOIN characters c ON v.viewer_type='character' AND c.id=v.viewer_id LEFT JOIN world_characters wc ON wc.world_id=? AND wc.character_id=c.id WHERE v.post_id=?
+  ) ORDER BY CASE role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,viewedAt DESC`)
+    .all(req.params.id,post.worldId,req.params.id);
+  res.json({views});
 });
 
 router.post("/posts", (req, res) => {
@@ -509,9 +545,34 @@ router.get("/users/:id", (req, res) => {
     ORDER BY p.created_at DESC LIMIT 40
   `).all(userId,userId,account.id,userId) as Array<PostRecord & {ownerId:string;worldId:string|null;visibility:string}>;
   const posts = rawPosts.filter(item=>canReadPost(userId,item));
+  const activeWorld=db.prepare("SELECT world_id AS worldId FROM user_world_sessions WHERE user_id=?").get(userId) as {worldId:string|null}|undefined;
+  if(account.id!==userId&&activeWorld?.worldId){
+    db.prepare("INSERT INTO profile_views (target_user_id,world_id,viewer_type,viewer_id,first_viewed_at,last_viewed_at) VALUES(?,?,'user',?,?,?) ON CONFLICT(target_user_id,world_id,viewer_type,viewer_id) DO UPDATE SET last_viewed_at=excluded.last_viewed_at")
+      .run(account.id,activeWorld.worldId,userId,now(),now());
+  }
   res.json({user:{...account,following,postCount:posts.length},posts});
 });
 
+router.get("/users/:id/insights",(req,res)=>{
+  const userId=authenticatedId(req);
+  if(req.params.id!==userId)return res.status(404).json({error:"Insights not found."});
+  const postStats=db.prepare(`SELECT p.id,p.content,p.created_at AS createdAt,
+    (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likes,
+    (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS comments,
+    (SELECT COUNT(*) FROM post_views v WHERE v.post_id=p.id) AS views
+    FROM posts p WHERE p.owner_id=? ORDER BY p.created_at DESC LIMIT 60`).all(userId);
+  const stories=db.prepare(`SELECT s.id,s.content,s.created_at AS createdAt,s.expires_at AS expiresAt,
+    (SELECT COUNT(*) FROM story_views v WHERE v.story_id=s.id) AS views,
+    (SELECT COUNT(*) FROM story_reactions r WHERE r.story_id=s.id) AS reactions
+    FROM stories s WHERE s.owner_id=? ORDER BY s.created_at DESC LIMIT 60`).all(userId);
+  const visits=db.prepare("SELECT COUNT(*) AS count FROM profile_views WHERE target_user_id=?").get(userId) as {count:number};
+  const summary=db.prepare(`SELECT
+    (SELECT COUNT(*) FROM posts WHERE owner_id=?) AS posts,
+    (SELECT COUNT(*) FROM post_likes l JOIN posts p ON p.id=l.post_id WHERE p.owner_id=?)+(SELECT COUNT(*) FROM character_likes l JOIN posts p ON p.id=l.post_id WHERE p.owner_id=?) AS likes,
+    (SELECT COUNT(*) FROM comments c JOIN posts p ON p.id=c.post_id WHERE p.owner_id=?) AS comments,
+    (SELECT COUNT(*) FROM post_views v JOIN posts p ON p.id=v.post_id WHERE p.owner_id=?) AS postViews`).get(userId,userId,userId,userId,userId);
+  res.json({summary:{...summary,profileVisits:visits.count},posts:postStats,stories});
+});
 router.get("/users/:id/followers",(req,res)=>{
   const userId=authenticatedId(req);
   if(!db.prepare("SELECT 1 FROM users WHERE id=?").get(req.params.id))return res.status(404).json({error:"Account not found."});
