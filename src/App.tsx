@@ -110,6 +110,7 @@ export default function App() {
   const [toast, setToast] = useState("");
   const [pageError, setPageError] = useState("");
   const [showCreateWorld, setShowCreateWorld] = useState(false);
+  const [showPostForm, setShowPostForm] = useState(false);
   const [showCharacterForm, setShowCharacterForm] = useState(false);
   const [showStoryForm, setShowStoryForm] = useState(false);
   const [showProfileEditor, setShowProfileEditor] = useState(false);
@@ -615,26 +616,30 @@ export default function App() {
 
   return <div className="root-shell"><div className="app-frame">
     <aside className="left-rail">
-      <button className="rail-brand" title="InstaChat" onClick={() => setPage("home")}><Camera size={23} /></button>
+      <button className="rail-brand" title="InstaChat" onClick={() => setPage("home")}><Camera size={25}/><span>InstaChat</span></button>
+      {activeWorldId&&<button className="rail-world-exit" onClick={()=>void exitWorld()}><LogOut size={18}/><span>Exit world</span></button>}
       <nav className="rail-nav">
         {navItems.map(item => <button key={item.id} className={"rail-button" + (page === item.id ? " active" : "")} title={item.label} aria-label={item.label} onClick={() => { setPage(item.id); setShowMore(false); }}>
-          <item.icon size={24} strokeWidth={page === item.id ? 2.35 : 1.8} />
+          <item.icon size={23} strokeWidth={page === item.id ? 2.35 : 1.8} />
+          <span className="rail-label">{item.label}</span>
+          {item.id==="notifications"&&notificationCount>0&&<span className="rail-badge">{notificationCount>99?"99+":notificationCount}</span>}
         </button>)}
-        <button className="rail-button" title="Create story" aria-label="Create story" onClick={() => setShowStoryForm(true)}><Plus size={25} /></button>
+        <button className="rail-button" title="Create" aria-label="Create" onClick={() => {setShowPostForm(true);setShowMore(false);}}><Plus size={24}/><span className="rail-label">Create</span></button>
         <button className={"rail-button profile-rail" + (page === "profile" ? " active" : "")} title="Profile"
           onPointerDown={profilePressStart} onPointerUp={profilePressEnd} onPointerLeave={profilePressEnd}
           onClick={profileClick} onDoubleClick={profileDoubleClick}>
-          <Avatar src={user.avatar_url} name={user.display_name} size="sm" />
+          <Avatar src={user.avatar_url} name={user.display_name} size="sm" /><span className="rail-label">Profile</span>
         </button>
       </nav>
       <div className="rail-bottom">
-        <button className={"rail-button" + (showMore ? " active" : "")} title="More" onClick={() => setShowMore(!showMore)}><Menu size={24} /></button>
+        <button className={"rail-button" + (showMore ? " active" : "")} title="More" onClick={() => setShowMore(!showMore)}><Menu size={23}/><span className="rail-label">More</span></button>
         {showMore && <div className="more-popover">
           <button onClick={() => { setPage("settings"); setShowMore(false); }}><SettingsIcon size={17} /> AI & API settings</button>
           <button onClick={() => { setPage("groups"); setShowMore(false); }}><Users size={17} /> Group chats</button>
           <button onClick={() => { setPage("simulation"); setShowMore(false); }}><SlidersHorizontal size={17} /> Simulation settings</button>
           <button onClick={() => { setPage("activities"); setShowMore(false); }}><Clock3 size={17} /> Activities</button>
           <button onClick={() => { setPage("investigations"); setShowMore(false); }}><Compass size={17} /> Investigations</button>
+          <button onClick={() => { setPage("characters"); setShowMore(false); }}><Users size={17} /> Character library</button>
           <button onClick={() => { setPage("profile"); setShowMore(false); }}><UserRound size={17} /> Your profile</button>
           <button onClick={() => { void signOut(); }}><LogOut size={17} /> Log out</button>
         </div>}
@@ -681,6 +686,13 @@ export default function App() {
     {pageError && <div className="inline-error" role="alert">{pageError}<button onClick={() => setPageError("")}><X size={14} /></button></div>}
     {toast && <motion.div className="toast" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>{toast}</motion.div>}
 
+    {showPostForm && <Modal title="Create post" onClose={() => setShowPostForm(false)}>
+      <form className="stack-form" onSubmit={event=>{void publishPost(event);setShowPostForm(false);}}>
+        <div className="create-post-author"><Avatar src={user.avatar_url} name={user.display_name}/><div><strong>{user.display_name}</strong><small>@{user.username} · {activeWorldId?worldDetail?.name??"Current world":"Personal feed"}</small></div></div>
+        <label><textarea value={composer} onChange={event=>setComposer(event.target.value)} rows={5} maxLength={400} placeholder="What's happening?" required autoFocus/></label>
+        <div className="create-post-footer"><span>{composer.length}/400</span><button className="primary-button" disabled={!composer.trim()}>Share</button></div>
+      </form>
+    </Modal>}
     {showCreateWorld && <Modal title="Create a world" onClose={() => setShowCreateWorld(false)}>
       <form className="stack-form" onSubmit={createWorld}>
         <label>World name<input name="name" required minLength={2} maxLength={80} placeholder="Northwood University" /></label>
