@@ -800,6 +800,16 @@ function WorldHub({worlds,activeWorld,job,jobWorld,onCreate,onView,onEnter,onExi
   </section>;
 }
 
+function PostMedia({item}:{item:PostItem}) {
+  if(item.mediaUrl)return <div className="post-media"><img src={item.mediaUrl} alt="Post attachment" loading="lazy"/></div>;
+  if(item.mediaKind==="prompt"&&item.imagePrompt)return <div className="post-media-mock">
+    <div className="post-media-mock-icon"><Image size={25}/></div>
+    <span className="eyebrow">MOCK IMAGE PROMPT</span>
+    <p>{item.imagePrompt}</p>
+  </div>;
+  return null;
+}
+
 function HomePage(props: {
   user: User; posts: PostItem[]; stories: Story[]; feedTab: string; setFeedTab: (v: string) => void;
   composer: string; setComposer: (v: string) => void; publishPost: (e: FormEvent) => void;
@@ -857,7 +867,8 @@ function HomePage(props: {
             <div className="post-author"><strong>{item.username}{Boolean(item.hacked)&&<span className="hacked-badge"><ShieldCheck size={11}/> HACKED</span>}</strong><span>{item.displayName} · {timeAgo(item.createdAt)}</span></div>
   
           </div>
-          <p className="post-copy" onDoubleClick={() => props.toggleLike(item)}>{item.content}</p>
+          {item.content&&<p className="post-copy" onDoubleClick={() => props.toggleLike(item)}>{item.content}</p>}
+          <PostMedia item={item}/>
           <div className="post-actions">
             <button className={item.liked ? "action-button liked" : "action-button"} onClick={() => props.toggleLike(item)}><Heart size={20} fill={item.liked ? "currentColor" : "none"} /><span>{item.likeCount}</span></button>
             <button className="action-button" onClick={() => props.openComments(item)}><MessageCircle size={20} /><span>{item.commentCount}</span></button>
@@ -1484,7 +1495,7 @@ function PostDetailModal({postId,onClose,onShare,notify}:{
   return <Modal title="Post" onClose={onClose}>
     {loading&&!detail?<div className="post-detail-loading"><LoaderCircle size={22} className="spin"/> Loading post…</div>:detail&&<>
       <div className="post-detail-author"><Avatar src={detail.post.avatarUrl} name={detail.post.displayName}/><div><strong>@{detail.post.username}{Boolean(detail.post.hacked)&&<span className="hacked-badge"><ShieldCheck size={11}/> HACKED</span>}</strong><span>{detail.post.displayName} · {timeAgo(detail.post.createdAt)}</span></div></div>
-      <p className="post-detail-copy">{detail.post.content}</p>
+      <p className="post-detail-copy">{detail.post.content}</p><PostMedia item={detail.post}/>
       <div className="post-detail-actions">
         <button className={detail.post.liked?"liked":""} onClick={()=>void like()}><Heart size={18} fill={detail.post.liked?"currentColor":"none"}/>{detail.post.likeCount}</button>
         <span><MessageCircle size={17}/>{detail.post.commentCount} comments</span>
