@@ -61,7 +61,7 @@ function Avatar({ src, name, size = "md", ring = false }: { src?: string | null;
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [splashVisible, setSplashVisible] = useState(true);
-  const [page, setPage] = useState<Page>("home");
+  const [page, setPage] = useState<Page>("worlds");
   const [posts, setPosts] = useState<PostItem[]>([]);
   const [stories, setStories] = useState<Story[]>([]);
   const [worlds, setWorlds] = useState<World[]>([]);
@@ -162,7 +162,7 @@ export default function App() {
       setUser(account.user);
       const remaining=Math.max(0,720-(Date.now()-started));
       await new Promise<void>(resolve=>window.setTimeout(resolve,remaining));
-      setActiveWorldId(null);setActiveWorldCast([]);setWorldDetail(null);setPage("home");setFeedTab("For You");
+      setActiveWorldId(null);setActiveWorldCast([]);setWorldDetail(null);setPage("worlds");setFeedTab("For You");
       setWorldTransition(null);notify("World saved locally. You can resume it any time.");
       void loadSocial();
     }catch(err){
@@ -273,6 +273,7 @@ export default function App() {
             if(!alive)return;
             setUser(profileResult.profile);
             const world=entered.world;
+            setPage("home");
             setActiveWorldId(world.id);setActiveWorldCast(entered.characters.slice(0,12).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl})));setWorldDetail(world);setFeedTab("World");
             setJobWorld(current=>current?.name?current:{name:world.name});
             restoredTransition={mode:"entering",name:world.name,characters:entered.characters};
@@ -560,6 +561,8 @@ export default function App() {
         setting: String(form.get("setting") || ""),
         genre: String(form.get("genre") || ""),
         timePeriod: String(form.get("period") || ""),
+        selectedCharacterIds: form.getAll("characterIds").map(String),
+        requestedCharacterNames: String(form.get("requestedCharacterNames") || "").split(/[\n,;]+/).map(name=>name.trim()).filter(Boolean).slice(0,12),
         playerPersona: { name: String(form.get("profileName") || user?.display_name || "") },
         profile: {
           username: String(form.get("profileUsername") || ""),
@@ -571,7 +574,7 @@ export default function App() {
       setUser(result.profile);
       setJob(result.generation);
       setJobWorld({ name: String(form.get("name") || "") });
-      setShowCreateWorld(false); setPage("home"); setActiveWorldId(result.worldId); setFeedTab("World"); notify("World saved. Generation has started.");
+      setShowCreateWorld(false); setPage("worlds"); setActiveWorldId(result.worldId); setFeedTab("World"); notify("World saved. Generation has started.");
       void loadSocial();
     } catch (err) { notify(err instanceof Error ? err.message : "Could not create world."); }
   }
@@ -701,47 +704,11 @@ export default function App() {
   </div>;
 
 
-  const navItems: Array<{ id: Page; label: string; icon: typeof House }> = [
-    { id: "home", label: "Home", icon: House }, { id: "search", label: "Search", icon: Search },
-    { id: "explore", label: "Explore", icon: Compass }, { id: "worlds", label: "Worlds", icon: Globe2 },
-    { id: "messages", label: "Messages", icon: MessagesSquare }, { id: "notifications", label: "Notifications", icon: Bell }
-  ];
-
-  return <div className="root-shell"><div className="app-frame">
-    <aside className="left-rail">
-      <button className="rail-brand" title="InstaChat" onClick={() => setPage("home")}><Camera size={25}/><span>InstaChat</span></button>
-      {activeWorldId&&<button className="rail-world-exit" onClick={()=>void exitWorld()}><LogOut size={18}/><span>Exit world</span></button>}
-      <nav className="rail-nav">
-        {navItems.map(item => <button key={item.id} className={"rail-button" + (page === item.id ? " active" : "")} title={item.label} aria-label={item.label} onClick={() => { setPage(item.id); setShowMore(false); }}>
-          <item.icon size={23} strokeWidth={page === item.id ? 2.35 : 1.8} />
-          <span className="rail-label">{item.label}</span>
-          {item.id==="notifications"&&notificationCount>0&&<span className="rail-badge">{notificationCount>99?"99+":notificationCount}</span>}
-        </button>)}
-        <button className="rail-button" title="Create" aria-label="Create" onClick={() => {setShowPostForm(true);setShowMore(false);}}><Plus size={24}/><span className="rail-label">Create</span></button>
-        <button className={"rail-button profile-rail" + (page === "profile" ? " active" : "")} title="Profile"
-          onPointerDown={profilePressStart} onPointerUp={profilePressEnd} onPointerLeave={profilePressEnd}
-          onClick={profileClick} onDoubleClick={profileDoubleClick}>
-          <Avatar src={user.avatar_url} name={user.display_name} size="sm" /><span className="rail-label">Profile</span>
-        </button>
-      </nav>
-      <div className="rail-bottom">
-        <button className={"rail-button" + (showMore ? " active" : "")} title="More" onClick={() => setShowMore(!showMore)}><Menu size={23}/><span className="rail-label">More</span></button>
-        {showMore && <div className="more-popover">
-          <button onClick={() => { setPage("settings"); setShowMore(false); }}><SettingsIcon size={17} /> AI & API settings</button>
-          <button onClick={() => { setPage("groups"); setShowMore(false); }}><Users size={17} /> Group chats</button>
-          <button onClick={() => { setPage("simulation"); setShowMore(false); }}><SlidersHorizontal size={17} /> Simulation settings</button>
-          <button onClick={() => { setPage("activities"); setShowMore(false); }}><Clock3 size={17} /> Activities</button>
-          <button onClick={() => { setPage("investigations"); setShowMore(false); }}><Compass size={17} /> Investigations</button>
-          <button onClick={() => { setPage("characters"); setShowMore(false); }}><Users size={17} /> Character library</button>
-          <button onClick={() => { setPage("profile"); setShowMore(false); }}><UserRound size={17} /> Your profile</button>
-        </div>}
-      </div>
-    </aside>
-
+  return <div className="root-shell"><div className="app-frame app-frame-worlds">
     <main className={"page-area page-" + page}>
       <AnimatePresence mode="wait" initial={false}>
         <motion.div key={page} className="page-transition-shell" initial={{opacity:0,y:7}} animate={{opacity:1,y:0}} exit={{opacity:0,y:-5}} transition={{duration:.17,ease:[.2,.7,.2,1]}}>
-      {page === "home" && <HomePage user={user} posts={posts} stories={stories} feedTab={feedTab} setFeedTab={setFeedTab}
+      {page === "home" && activeWorldId && <HomePage user={user} posts={posts} stories={stories} feedTab={feedTab} setFeedTab={setFeedTab}
         composer={composer} setComposer={setComposer} publishPost={publishPost} toggleLike={toggleLike} toggleSave={toggleSave} repostPost={repostPost} sharePost={sharePost}
         openComments={openComments} commenting={commenting} comments={comments} commentDraft={commentDraft}
         setCommentDraft={setCommentDraft} submitComment={submitComment} setStoryIndex={setStoryIndex}
@@ -749,7 +716,7 @@ export default function App() {
         setActiveWorldId={setActiveWorldId} updateClock={updateWorldClock} job={job} jobWorld={jobWorld}
         onCreateWorld={()=>setShowCreateWorld(true)} onViewWorlds={()=>setPage("worlds")} onEnterWorld={enterWorld} onExitWorld={exitWorld} onResumeWorld={loadJob} onManageWorld={openWorldManager} onPostAnalytics={openPostAnalytics}
         composerImageMode={composerImageMode} setComposerImageMode={setComposerImageMode} composerImageFile={composerImageFile} setComposerImageFile={setComposerImageFile} composerImagePrompt={composerImagePrompt} setComposerImagePrompt={setComposerImagePrompt} />}
-      {page === "worlds" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={world=>void enterWorld(world)} onManage={openWorldManager} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld}
+      {(page === "worlds" || (page === "home" && !activeWorldId)) && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={world=>void enterWorld(world)} onManage={openWorldManager} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld}
         onRetry={async () => {
           if (!job) return;
           try { const result = await post<{ job: GenerationJob }>("/generation/" + job.id + "/retry"); setJob(result.job); }
@@ -780,8 +747,6 @@ export default function App() {
       </AnimatePresence>
     </main>
 
-    {!["messages","settings","groups","simulation","activities","investigations"].includes(page) && <ContextColumn user={user} worlds={worlds} characters={characters} activeWorldId={activeWorldId}
-      onSwitch={() => setShowAccountSwitcher(true)} onWorlds={() => setPage("worlds")} onCharacters={() => setPage("characters")} />}
     {pageError && <div className="inline-error" role="alert">{pageError}<button onClick={() => setPageError("")}><X size={14} /></button></div>}
     {toast && <motion.div className="toast" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>{toast}</motion.div>}
 
@@ -800,9 +765,18 @@ export default function App() {
         <label>Bio (optional)<textarea name="profileBio" rows={2} maxLength={160} defaultValue={user?.bio || ""} placeholder="A little about you in this world..." /></label>
         <label>Profile image URL (optional)<input name="profileAvatarUrl" type="url" maxLength={1000} defaultValue={user?.avatar_url || ""} placeholder="https://..." /></label>
         <label>World name<input name="name" required minLength={2} maxLength={80} placeholder="Northwood University" /></label>
-        <label>Scenario<textarea name="description" required minLength={10} maxLength={5000} rows={5} placeholder="Describe the setting, characters, their relationships, daily life and the kind of social world you want..." /></label>
-        <div className="form-row"><label>Setting<input name="setting" placeholder="Sydney, Australia" /></label><label>Genre<input name="genre" placeholder="Contemporary social drama" /></label></div>
-        <label>Time period<input name="period" placeholder="Present day" /></label>
+        <section className="world-setup-section">
+          <div className="form-section-heading"><strong>Characters</strong><span>Choose from your character library or enter names to generate.</span></div>
+          <label>Existing characters<select name="characterIds" multiple size={5} className="world-character-select">{characters.map(character=><option key={character.id} value={character.id}>{character.name} · @{character.username}</option>)}</select></label>
+          <label>Generate characters by name<textarea name="requestedCharacterNames" rows={2} maxLength={1000} placeholder="Enter character names, separated by commas or new lines..." /></label>
+          <p className="form-hint">Existing characters retain their profiles. New names are passed to the research and character-generation pipeline.</p>
+        </section>
+        <section className="world-setup-section">
+          <div className="form-section-heading"><strong>Scenario</strong><span>Define the setting and starting situation separately from the cast.</span></div>
+          <label>Scenario<textarea name="description" required minLength={10} maxLength={5000} rows={5} placeholder="Describe the world, relationships, daily life, social dynamics and starting situation..." /></label>
+          <div className="form-row"><label>Setting<input name="setting" placeholder="Sydney, Australia" /></label><label>Genre<input name="genre" placeholder="Contemporary social drama" /></label></div>
+          <label>Time period<input name="period" placeholder="Present day" /></label>
+        </section>
         <p className="form-hint"><Sparkles size={14} /> World generation uses your configured AI provider. If one is not set up, the world is saved and generation pauses until you connect a provider.</p>
         <button className="primary-button full-width">Create and generate</button>
       </form>
