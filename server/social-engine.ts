@@ -186,18 +186,23 @@ function executeDecision(event:SocialEvent,character:CharacterRow,visible:NonNul
     if(action==="view"&&visible.type==="post") {
       db.prepare("INSERT OR IGNORE INTO post_views (post_id,viewer_type,viewer_id,viewed_at) VALUES(?,'character',?,?)")
         .run(visible.id,character.id,stamp);
+      storeMemory({characterId:character.id,worldId:event.worldId,summary:"I viewed a post by "+(visible.actorType==="character"?"@"+visible.actorId:"the user")+": "+visible.content.slice(0,180),memoryType:"post_view",sourceType:"post",sourceId:visible.id,importance:.2,privacyScope:"world"});
     } else if(action==="view"&&visible.type==="story") {
       db.prepare("INSERT OR IGNORE INTO story_views (story_id,viewer_type,viewer_id,viewed_at) VALUES(?,'character',?,?)")
         .run(visible.id,character.id,stamp);
+      storeMemory({characterId:character.id,worldId:event.worldId,summary:"I viewed a story by "+visible.ownerId+": "+visible.content.slice(0,180),memoryType:"story_view",sourceType:"story",sourceId:visible.id,importance:.18,privacyScope:"world"});
     } else if(action==="like"&&visible.type==="post") {
       db.prepare("INSERT OR IGNORE INTO character_likes (post_id,character_id,created_at) VALUES(?,?,?)").run(visible.id,character.id,stamp);
+      storeMemory({characterId:character.id,worldId:event.worldId,summary:"I liked a post by "+(visible.actorType==="character"?"@"+visible.actorId:"the user")+": "+visible.content.slice(0,180),memoryType:"liked_post",sourceType:"post",sourceId:visible.id,importance:.28,privacyScope:"world"});
       db.prepare("INSERT INTO notifications (id,user_id,actor_type,actor_id,kind,entity_id,message,world_id,created_at) VALUES(?,?,'character',?,'post_like',?,?,?,?)")
         .run(newId(),visible.ownerId,character.id,visible.id,character.name+" liked your post.",event.worldId,stamp);
     } else if(action==="like"&&visible.type==="comment") {
       db.prepare("INSERT OR IGNORE INTO character_comment_likes (comment_id,character_id,created_at) VALUES(?,?,?)").run(visible.id,character.id,stamp);
+      storeMemory({characterId:character.id,worldId:event.worldId,summary:"I liked a comment by "+(visible.actorType==="character"?"@"+visible.actorId:"the user")+": "+visible.content.slice(0,180),memoryType:"liked_comment",sourceType:"comment",sourceId:visible.id,importance:.2,privacyScope:"world"});
     } else if(action==="like"&&visible.type==="story") {
       db.prepare("INSERT OR REPLACE INTO story_reactions (story_id,actor_type,actor_id,reaction,created_at) VALUES(?,'character',?,'like',?)")
         .run(visible.id,character.id,stamp);
+      storeMemory({characterId:character.id,worldId:event.worldId,summary:"I reacted to a story by "+visible.ownerId+": "+visible.content.slice(0,180),memoryType:"story_reaction",sourceType:"story",sourceId:visible.id,importance:.22,privacyScope:"world"});
     } else if(action==="comment"&&visible.type==="post"&&decision.content.trim()) {
       const commentId=newId();
       db.prepare("INSERT INTO comments (id,post_id,owner_id,parent_id,content,created_at,actor_type,actor_id) VALUES(?,?,?,NULL,?,?,'character',?)")
