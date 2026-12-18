@@ -5,6 +5,7 @@ import { storeMemory } from "./memory.js";
 import { adjustRelationship,relationshipLabel } from "./relationships.js";
 import { enqueueJob } from "./queue.js";
 
+const stringField=()=>z.string().trim().min(1).max(32).regex(/^[A-Za-z0-9_.@ -]+$/);
 const ActionSchema=z.discriminatedUnion("type",[
   z.object({type:z.literal("create_post"),author:stringField(),content:z.string().trim().min(3).max(1000),hacked:z.boolean().default(false)}),
   z.object({type:z.literal("edit_profile"),targetUsername:stringField(),name:z.string().trim().min(1).max(80).optional(),username:z.string().trim().min(2).max(30).regex(/^[A-Za-z0-9_.]+$/).optional(),bio:z.string().max(280).optional()}),
@@ -15,7 +16,6 @@ const ActionSchema=z.discriminatedUnion("type",[
   z.object({type:z.literal("create_investigation"),title:z.string().trim().min(2).max(100),targetName:z.string().trim().min(2).max(80),targetProfile:z.string().max(1000).default("")}),
   z.object({type:z.literal("create_activity"),title:z.string().trim().min(2).max(100),description:z.string().max(1000).default(""),location:z.string().max(120).optional()})
 ]);
-const stringField=()=>z.string().trim().min(1).max(32).regex(/^[A-Za-z0-9_.@ -]+$/);
 const ResultSchema=z.object({reply:z.string().trim().min(1).max(1800),actions:z.array(ActionSchema).max(8).default([])});
 type GodfatherAction=z.infer<typeof ActionSchema>;
 type CharacterRecord={id:string;name:string;username:string;bio:string;personality:string;avatarUrl:string|null};
@@ -90,7 +90,7 @@ function openCharacterConversation(ownerId:string,worldId:string,character:Chara
   })();
   return id;
 }
-function writeRumour(ownerId:string,worldId:string,godfather:CharacterRecord,action:Extract<GodfatherAction,{type:"start_rumour"}>) {
+function writeRumour(ownerId:string,worldId:string,action:Extract<GodfatherAction,{type:"start_rumour"}>) {
   const target=characterInWorld(worldId,action.targetUsername);
   if(!target) return "Rumour not started: the target is not a character in this world.";
   const spreaders=action.spreaders.map(row=>({character:characterInWorld(worldId,row.username),post:row.post})).filter((item):item is {character:CharacterRecord;post:string}=>Boolean(item.character)&&item.character!.id!==target.id).slice(0,8);
@@ -168,7 +168,7 @@ function executeAction(ownerId:string,worldId:string,godfather:CharacterRecord,a
     const label=setRelationship(worldId,actor,target,action);
     return "Changed "+actor.name+"'s relationship with "+target.name+" to "+label+".";
   }
-  if(action.type==="start_rumour")return writeRumour(ownerId,worldId,godfather,action);
+  if(action.type==="start_rumour")return writeRumour(ownerId,worldId,action);
   if(action.type==="message_character"){
     const target=characterInWorld(worldId,action.targetUsername);
     if(!target)return "Message not sent: the recipient is not in this world.";
