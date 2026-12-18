@@ -137,7 +137,7 @@ function buildWorldContext(worldId:string,ownerId:string) {
   return JSON.stringify({world,characters,posts,comments:postComments,relationships,conversations,activities,investigations,rumours,events}).slice(0,26000);
 }
 
-function executeAction(ownerId:string,worldId:string,godfather:CharacterRecord,action:GodfatherAction):string {
+function executeAction(ownerId:string,requesterId:string,worldId:string,godfather:CharacterRecord,action:GodfatherAction):string {
   if(action.type==="create_post"){
     const author=characterInWorld(worldId,action.author);
     if(!author)return "Post not created: the author is not a character in this world.";
@@ -172,7 +172,7 @@ function executeAction(ownerId:string,worldId:string,godfather:CharacterRecord,a
   if(action.type==="message_character"){
     const target=characterInWorld(worldId,action.targetUsername);
     if(!target)return "Message not sent: the recipient is not in this world.";
-    const conversationId=openCharacterConversation(ownerId,worldId,target,godfather),stamp=now(),id=newId();
+    const conversationId=openCharacterConversation(requesterId,worldId,target,godfather),stamp=now(),id=newId();
     db.prepare("INSERT INTO messages (id,conversation_id,sender_type,sender_id,content,created_at) VALUES(?,?,'character',?,?,?)").run(id,conversationId,godfather.id,action.content,stamp);
     db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(stamp,conversationId);
     storeMemory({characterId:godfather.id,worldId,summary:"I messaged "+target.name+": "+action.content.slice(0,180),memoryType:"private_conversation",sourceType:"message",sourceId:id,importance:.6,privacyScope:"conversation",scopeId:conversationId});
@@ -199,8 +199,9 @@ export function isGodfatherCharacter(value:{username?:string;name?:string;person
 }
 
 export function ensureGodfatherForWorld(ownerId:string,worldId:string) {
-  const world=db.prepare("SELECT id FROM worlds WHERE id=? AND owner_id=?").get(worldId,ownerId);
+  const world=db.prepare("SELECT id,owner_id AS ownerId FROM worlds WHERE id=?").get(worldId) as {id:string;ownerId:string}|undefined;
   if(!world)throw new Error("World not found.");
+  ownerId=world.ownerId;
   let character=db.prepare(`SELECT id,name,username,bio,personality_json AS personality,avatar_url AS avatarUrl FROM characters
     WHERE owner_id=? AND (lower(username)='godfather' OR lower(name)='godfather' OR personality_json LIKE '%godfatherAgent%')
     ORDER BY CASE WHEN lower(username)='godfather' THEN 0 WHEN lower(name)='godfather' THEN 1 ELSE 2 END LIMIT 1`)
@@ -251,14 +252,16 @@ export function sendGodfatherIntro(ownerId:string,worldId:string,character?:Char
   return conversationId;
 }
 
-export async function runGodfatherReply(input:{conversationId:string;ownerId:string;characterId:string;latestUserMessage:string;history:Array<{senderType:string;content:string;senderId:string}>}) {
+export async function runGodfatherReply(input:{conversationId:string;ownerId:string;characterId:string;latestUserMessage:string;latestMessageId:string;history:Array<{senderType:string;content:string;senderId:string}>}) {
   const conversation=db.prepare("SELECT world_id AS worldId FROM conversations WHERE id=?").get(input.conversationId) as {worldId:string|null}|undefined;
   if(!conversation?.worldId)return null;
   const worldId=conversation.worldId;
-  const godfather=db.prepare("SELECT id,name,username,bio,personality_json AS personality,avatar_url AS avatarUrl FROM characters WHERE id=? AND owner_id=?")
-    .get(input.characterId,input.ownerId) as CharacterRecord|undefined;
+  const worldOwner=db.prepare("SELECT owner_id AS ownerId FROM worlds WHERE id=?").get(worldId) as {ownerId:string}|undefined;
+  if(!worldOwner)return null;
+  const godfather=db.prepare("SELECT id,name,username,bio,personality_json AS personality,avatar_url AS avatarUrl FROM characters WHERE id=?")
+    .get(input.characterId) as CharacterRecord|undefined;
   if(!godfather||!isGodfatherCharacter(godfather))return null;
-  const context=buildWorldContext(worldId,input.ownerId);
+  const context=buildWorldContext(worldId,worldOwner.ownerId);
   const toolContract=[
     "Return JSON: {reply:string,actions:array}. No markdown.",
     "Allowed actions (maximum 8), each object has one type:",
@@ -290,10 +293,10 @@ export async function runGodfatherReply(input:{conversationId:string;ownerId:str
   const plan=ResultSchema.parse(parseObject((await generateWithAI(input.ownerId,"chat",[{role:"system",content:system},...history],true)).content));
   const outcomes:string[]=[];
   for(const action of plan.actions){
-    try{outcomes.push(executeAction(input.ownerId,worldId,godfather,action));}
+    try{outcomes.push(executeAction(worldOwner.ownerId,input.ownerId,worldId,godfather,action));}
     catch(error){outcomes.push("Action failed safely: "+(error instanceof Error?error.message:"unknown error"));}
     db.prepare("INSERT INTO godfather_action_logs (id,world_id,character_id,request_message_id,request_text,action_type,action_json,outcome,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
-      .run(newId(),worldId,godfather.id,input.history.at(-1)?.senderId??input.conversationId,input.latestUserMessage,action.type,JSON.stringify(action),outcomes[outcomes.length-1],now());
+      .run(newId(),worldId,godfather.id,input.latestMessageId,input.latestUserMessage,action.type,JSON.stringify(action),outcomes[outcomes.length-1],now());
   }
   if(!outcomes.length)return plan.reply;
   const final=await generateWithAI(input.ownerId,"chat",[
