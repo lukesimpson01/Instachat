@@ -137,6 +137,50 @@ export default function App() {
     window.setTimeout(() => setToast(""), 3200);
   }, []);
 
+  async function enterWorld(world:{id:string;name:string}) {
+    setWorldTransition({mode:"entering",name:world.name,characters:characters.slice(0,10).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl}))});
+    const started=Date.now();
+    try{
+      await post("/world-session/enter",{worldId:world.id});
+      const detail=await api<{world:World;characters:Array<{id:string;name:string;username:string;bio:string;avatarUrl:string|null;personality:string}>}>("/worlds/"+world.id);
+      const cast=detail.characters.map(ch=>({...ch,kind:"original",worldCount:1,personality:typeof ch.personality==="string"?JSON.parse(ch.personality):ch.personality})) as Character[];
+      const selectedWorld={...world,...detail.world,characterCount:cast.length};
+      setWorldTransition({mode:"entering",name:world.name,characters:cast.slice(0,12).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl}))});
+      setWorldDetail(selectedWorld);setActiveWorldId(world.id);setCharacters(current=>{
+        const byId=new Map(current.map(ch=>[ch.id,ch]));
+        cast.forEach(ch=>byId.set(ch.id,ch));
+        return [...byId.values()];
+      });
+      setFeedTab("World");setPage("home");setShowMore(false);
+      const remaining=Math.max(0,850-(Date.now()-started));
+      await new Promise<void>(resolve=>window.setTimeout(resolve,remaining));
+      setWorldTransition(null);
+      notify("Entered "+world.name+". Godfather is in your messages.");
+      void loadSocial();
+    }catch(err){
+      setWorldTransition(null);
+      notify(err instanceof Error?err.message:"Could not enter this world.");
+    }
+  }
+  async function exitWorld() {
+    if(!activeWorldId)return;
+    const name=worldDetail?.name??worlds.find(world=>world.id===activeWorldId)?.name??"your world";
+    const cast=characters.slice(0,12).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl}));
+    setWorldTransition({mode:"leaving",name,characters:cast});
+    const started=Date.now();
+    try{
+      await post("/world-session/exit",{});
+      const remaining=Math.max(0,720-(Date.now()-started));
+      await new Promise<void>(resolve=>window.setTimeout(resolve,remaining));
+      setActiveWorldId(null);setWorldDetail(null);setPage("home");setFeedTab("For You");
+      setWorldTransition(null);notify("World saved locally. You can resume it any time.");
+      void loadSocial();
+    }catch(err){
+      setWorldTransition(null);
+      notify(err instanceof Error?err.message:"Could not save and exit this world.");
+    }
+  }
+
   const loadSocial = useCallback(async () => {
     const [feed, storyData, worldData, characterData, conversationsData] = await Promise.all([
       api<{ posts: PostItem[] }>("/feed"),
@@ -207,6 +251,15 @@ export default function App() {
     ]).then(([p, c, u]) => { setProviders(p.providers); setProviderCatalog(c.providers); setUsage(u.usage); })
       .catch(err => setPageError(err instanceof Error ? err.message : "Could not load settings."));
   }, [user, page]);
+
+  useEffect(() => {
+    if(!user)return;
+    let alive=true;
+    const refresh=()=>api<{count:number}>("/notifications/unread-count").then(result=>{if(alive)setNotificationCount(result.count);}).catch(()=>undefined);
+    void refresh();
+    const interval=window.setInterval(refresh,20000);
+    return()=>{alive=false;window.clearInterval(interval);};
+  },[user]);
 
   useEffect(() => {
     if (!user || page !== "home") return;
