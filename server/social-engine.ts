@@ -108,7 +108,7 @@ async function decide(character:CharacterRow,event:ReturnType<typeof getVisibleE
   return DecisionSchema.parse(JSON.parse(raw.slice(first,last+1)));
 }
 
-function createCharacterDM(character:CharacterRow,worldId:string,ownerId:string,content:string,eventId:string,source?:{actorType:string;actorId:string}) {
+function createCharacterDM(character:CharacterRow,worldId:string,ownerId:string,content:string,source?:{actorType:string;actorId:string}) {
   const otherCharacter=source?.actorType==="character"&&source.actorId!==character.id?source.actorId:null;
   const existing=otherCharacter
     ? db.prepare(`SELECT c.id FROM conversations c

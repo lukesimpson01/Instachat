@@ -1,5 +1,11 @@
 import { db, newId, now } from "./db.js";
 
+type MemoryRow = {
+  id:string;summary:string;details:string;memoryType:string;sourceType:string;sourceId:string;
+  importance:number;emotionalWeight:number;confidence:number;privacyScope:string;scopeId:string|null;
+  createdAt:string;lastReferencedAt:string|null;
+};
+
 export type MemoryInput = {
   characterId: string;
   worldId: string;
@@ -51,16 +57,16 @@ export function searchMemories(input: {
     FROM character_memories WHERE character_id=? AND world_id=?
     AND (privacy_scope='world' OR (privacy_scope='conversation' AND scope_id=?))
     ORDER BY importance DESC,emotional_weight DESC,created_at DESC LIMIT 120`)
-    .all(input.characterId,input.worldId,input.conversationId ?? "") as Array<Record<string,unknown>>;
+    .all(input.characterId,input.worldId,input.conversationId ?? "") as MemoryRow[];
   const nowMs=Date.now();
-  const ranked=rows.map(row=>{
-    const haystack=(String(row.summary)+" "+String(row.details)).toLowerCase();
+  const ranked:Array<MemoryRow&{score:number}>=rows.map(row=>{
+    const haystack=(row.summary+" "+row.details).toLowerCase();
     const matches=terms.filter(term=>haystack.includes(term)).length;
     const similarity=terms.length ? matches/terms.length : .25;
-    const ageDays=Math.max(0,(nowMs-new Date(String(row.createdAt)).getTime())/86400000);
+    const ageDays=Math.max(0,(nowMs-new Date(row.createdAt).getTime())/86400000);
     const recency=Math.exp(-ageDays/28);
-    const score=similarity*.4+Number(row.importance)*.18+recency*.14+
-      Number(row.emotionalWeight)*.1+Number(row.confidence)*.08+matches*.01;
+    const score=similarity*.4+row.importance*.18+recency*.14+
+      row.emotionalWeight*.1+row.confidence*.08+matches*.01;
     return {...row,score};
   }).filter(row=>terms.length===0 || row.score>.20)
     .sort((a,b)=>b.score-a.score).slice(0,limit);

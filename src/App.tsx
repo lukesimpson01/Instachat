@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FormEvent, CSSProperties, ReactNode } from "react";
+import type { FormEvent, CSSProperties, ReactNode, ChangeEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Camera, House, Search, Compass, Globe2, MessagesSquare, Bell, Plus,
@@ -28,7 +28,7 @@ type Provider = { id: string; providerId: string; label: string; maskedKey: stri
 type ProviderOption = { id: string; name: string; supported: boolean; models: Array<{ id: string; label: string; supportsVision: boolean; supportsReasoning: boolean }>; requiresBaseUrl: boolean };
 type Comment = { id: string; parentId: string | null; content: string; createdAt: string; username: string; displayName: string };
 
-type Page = "home" | "search" | "explore" | "worlds" | "messages" | "notifications" | "profile" | "characters" | "settings" | "world";
+type Page = "home" | "search" | "explore" | "worlds" | "messages" | "notifications" | "profile" | "characters" | "settings" | "world" | "groups" | "simulation" | "activities" | "investigations";
 
 function initials(name?: string) {
   return (name || "?").trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
@@ -297,6 +297,39 @@ export default function App() {
       }));
     } catch (err) { notify(err instanceof Error ? err.message : "Could not update follow."); }
   }
+  async function uploadAvatar(file:File,targetType:"user"|"character",targetId?:string) {
+    if(!["image/jpeg","image/png","image/webp"].includes(file.type)){notify("Choose a JPEG, PNG or WebP image.");return;}
+    if(file.size>700*1024){notify("Avatar images must be smaller than 700 KB.");return;}
+    try{
+      const dataUrl=await new Promise<string>((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(String(reader.result));
+        reader.onerror=()=>reject(new Error("Could not read the image."));
+        reader.readAsDataURL(file);
+      });
+      const dataBase64=dataUrl.split(",")[1]??"";
+      await post("/assets/upload",{mimeType:file.type,dataBase64,targetType,targetId});
+      if(targetType==="user"){
+        const updated=await api<{user:User}>("/auth/me");
+        setUser(updated.user);
+      }
+      await loadSocial();
+      notify("Avatar uploaded.");
+    }catch(err){notify(err instanceof Error?err.message:"Could not upload avatar.");}
+  }
+
+  async function uploadProfileAvatar(event:ChangeEvent<HTMLInputElement>) {
+    const file=event.target.files?.[0];
+    if(file) await uploadAvatar(file,"user");
+    event.target.value="";
+  }
+
+  async function uploadCharacterAvatar(characterId:string,event:ChangeEvent<HTMLInputElement>) {
+    const file=event.target.files?.[0];
+    if(file) await uploadAvatar(file,"character",characterId);
+    event.target.value="";
+  }
+
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -474,7 +507,11 @@ export default function App() {
       <div className="rail-bottom">
         <button className={"rail-button" + (showMore ? " active" : "")} title="More" onClick={() => setShowMore(!showMore)}><Menu size={24} /></button>
         {showMore && <div className="more-popover">
-          <button onClick={() => { setPage("settings"); setShowMore(false); }}><SettingsIcon size={17} /> Settings</button>
+          <button onClick={() => { setPage("settings"); setShowMore(false); }}><SettingsIcon size={17} /> AI & API settings</button>
+          <button onClick={() => { setPage("groups"); setShowMore(false); }}><Users size={17} /> Group chats</button>
+          <button onClick={() => { setPage("simulation"); setShowMore(false); }}><SlidersHorizontal size={17} /> Simulation settings</button>
+          <button onClick={() => { setPage("activities"); setShowMore(false); }}><Clock3 size={17} /> Activities</button>
+          <button onClick={() => { setPage("investigations"); setShowMore(false); }}><Compass size={17} /> Investigations</button>
           <button onClick={() => { setPage("profile"); setShowMore(false); }}><UserRound size={17} /> Your profile</button>
           <button onClick={() => { void signOut(); }}><LogOut size={17} /> Log out</button>
         </div>}
@@ -501,9 +538,13 @@ export default function App() {
           try { const result = await post<{ job: GenerationJob }>("/generation/" + job.id + "/retry"); setJob(result.job); }
           catch (err) { notify(err instanceof Error ? err.message : "Could not retry generation."); }
         }} onOpenSettings={() => setPage("settings")} worldDetail={worldDetail} updateClock={updateWorldClock} />}
-      {page === "characters" && <CharactersPage characters={characters} onAdd={() => setShowCharacterForm(true)} onMessage={startConversation} />}
+      {page === "characters" && <CharactersPage characters={characters} onAdd={() => setShowCharacterForm(true)} onMessage={startConversation} onAvatar={uploadCharacterAvatar} />}
       {page === "messages" && <MessagesPage conversations={conversations} activeId={activeConversation} onSelect={setActiveConversation}
         messages={messages} draft={messageDraft} setDraft={setMessageDraft} onSend={sendMessage} characters={characters} onStart={startConversation} />}
+      {page === "groups" && <GroupChatsPage worlds={worlds} characters={characters} onOpen={id => { setActiveConversation(id); setPage("messages"); }} notify={notify} />}
+      {page === "simulation" && <SimulationSettingsPage worlds={worlds} characters={characters} notify={notify} />}
+      {page === "activities" && <ActivitiesPage worlds={worlds} characters={characters} notify={notify} />}
+      {page === "investigations" && <InvestigationsPage worlds={worlds} notify={notify} />}
       {page === "search" && <SearchPage value={search} setValue={setSearch} onSearch={searchNow} results={searchResults} onMessage={startConversation} onFollow={toggleFollow} />}
       {page === "explore" && <ExplorePage onSearch={() => setPage("search")} onWorlds={() => setPage("worlds")} onCharacters={() => setPage("characters")} />}
       {page === "notifications" && <NotificationsPage />}
@@ -518,7 +559,7 @@ export default function App() {
       {page === "world" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={w => { setWorldDetail(w); setActiveWorldId(w.id); setPage("home"); }} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld} onRetry={() => undefined} onOpenSettings={() => setPage("settings")} worldDetail={worldDetail} updateClock={updateWorldClock} />}
     </main>
 
-    {page !== "messages" && page !== "settings" && <ContextColumn user={user} worlds={worlds} characters={characters} activeWorldId={activeWorldId}
+    {!["messages","settings","groups","simulation","activities","investigations"].includes(page) && <ContextColumn user={user} worlds={worlds} characters={characters} activeWorldId={activeWorldId}
       onSwitch={() => setShowAccountSwitcher(true)} onWorlds={() => setPage("worlds")} onCharacters={() => setPage("characters")} />}
     {pageError && <div className="inline-error" role="alert">{pageError}<button onClick={() => setPageError("")}><X size={14} /></button></div>}
     {toast && <motion.div className="toast" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>{toast}</motion.div>}
@@ -549,7 +590,8 @@ export default function App() {
         <label>Display name<input name="displayName" required maxLength={60} defaultValue={user.display_name} /></label>
         <label>Bio<textarea name="bio" rows={3} maxLength={160} defaultValue={user.bio} /></label>
         <label>Avatar image URL<input name="avatarUrl" type="url" maxLength={1000} defaultValue={user.avatar_url || ""} placeholder="https://..." /></label>
-        <p className="form-hint">This updates your account profile. Uploaded-avatar storage will be added with the asset service.</p>
+        <label>Upload profile picture<input type="file" accept="image/jpeg,image/png,image/webp" onChange={uploadProfileAvatar} /></label>
+        <p className="form-hint">JPEG, PNG or WebP · maximum 700 KB. Uploaded images are stored by the server.</p>
         <button className="primary-button full-width">Save profile</button>
       </form>
     </Modal>}
@@ -733,7 +775,10 @@ function GenerationPanel({ job, worldName, onRetry, onOpenSettings }: { job: Gen
   </section>;
 }
 
-function CharactersPage({ characters, onAdd, onMessage }: { characters: Character[]; onAdd: () => void; onMessage: (id: string, title: string) => void }) {
+function CharactersPage({ characters, onAdd, onMessage, onAvatar }: {
+  characters:Character[];onAdd:()=>void;onMessage:(id:string,title:string)=>void;
+  onAvatar:(id:string,event:ChangeEvent<HTMLInputElement>)=>void;
+}) {
   return <div className="wide-page">
     <div className="page-heading"><div><span className="eyebrow">YOUR CAST</span><h1>Character library</h1><p>Reusable identities with their own profiles and personality foundations.</p></div><button className="primary-button" onClick={onAdd}><Plus size={16} /> Create character</button></div>
     {characters.length === 0 ? <div className="empty-state"><Users size={28} /><h3>Your library is empty</h3><p>Generate characters as part of a world or add one yourself.</p><button className="secondary-button" onClick={onAdd}>Create a character</button></div> :
@@ -741,7 +786,7 @@ function CharactersPage({ characters, onAdd, onMessage }: { characters: Characte
         <Avatar src={c.avatarUrl} name={c.name} size="lg" />
         <div className="character-info"><strong>{c.name}</strong><span>@{c.username} · {c.worldCount} worlds</span><p>{c.bio || c.personality.description || "No biography added yet."}</p>
           {c.personality.traits?.length ? <div className="trait-list">{c.personality.traits.slice(0, 4).map(t => <span key={t}>{t}</span>)}</div> : null}</div>
-        <button className="secondary-button" onClick={() => onMessage(c.id, c.name)}><MessageCircle size={15} /> Message</button>
+        <div className="character-row-actions"><label className="secondary-button upload-action">Upload avatar<input type="file" accept="image/jpeg,image/png,image/webp" onChange={event=>onAvatar(c.id,event)}/></label><button className="secondary-button" onClick={() => onMessage(c.id, c.name)}><MessageCircle size={15} /> Message</button></div>
       </div>)}</div>}
   </div>;
 }
@@ -804,11 +849,25 @@ function ExplorePage({ onSearch, onWorlds, onCharacters }: { onSearch: () => voi
 }
 
 function NotificationsPage() {
-  const [items, setItems] = useState<Array<Record<string, unknown>>>([]);
-  useEffect(() => { void api<{ notifications: Array<Record<string, unknown>> }>("/notifications").then(r => setItems(r.notifications)).catch(() => undefined); }, []);
+  const [items,setItems]=useState<Array<Record<string,unknown>>>([]);
+  const [invites,setInvites]=useState<Array<Record<string,unknown>>>([]);
+  const [busy,setBusy]=useState(false);
+  const load=useCallback(async()=>{
+    const [n,i]=await Promise.all([api<{notifications:Array<Record<string,unknown>>}>("/notifications"),api<{invites:Array<Record<string,unknown>>}>("/world-invites")]);
+    setItems(n.notifications);setInvites(i.invites);
+  },[]);
+  useEffect(()=>{void load().catch(()=>undefined);},[load]);
+  async function respond(id:string,accept:boolean){
+    setBusy(true);
+    try{await post("/world-invites/"+id+"/respond",{accept});await load();}
+    catch(err){setItems(old=>old); }
+    finally{setBusy(false);}
+  }
   return <div className="narrow-page"><span className="eyebrow">YOUR ACTIVITY</span><h1>Notifications</h1>
-    {items.length === 0 ? <div className="empty-state"><Bell size={26} /><h3>You're all caught up</h3><p>Likes, comments and character activity will appear here as they happen.</p></div> :
-      <div className="notification-list">{items.map(item => <div className="notification-row" key={String(item.id)}><span className="notification-dot" /><div><strong>{String(item.message)}</strong><small>{timeAgo(String(item.createdAt))}</small></div></div>)}</div>}
+    {invites.length>0&&<section className="invite-list"><h3>World invitations</h3>{invites.map(invite=><div className="invite-row" key={String(invite.id)}><div><strong>{String(invite.worldName)}</strong><span>Invited by @{String(invite.invitedBy)}</span></div><button className="secondary-button" disabled={busy} onClick={()=>void respond(String(invite.id),false)}>Decline</button><button className="primary-button" disabled={busy} onClick={()=>void respond(String(invite.id),true)}>Accept</button></div>)}</section>}
+    {items.length===0&&invites.length===0?<div className="empty-state"><Bell size={26}/><h3>You're all caught up</h3><p>Likes, comments and character activity will appear here as they happen.</p></div>:
+      <div className="notification-list">{items.map(item=><div className="notification-row" key={String(item.id)}><span className="notification-dot"/><div><strong>{String(item.message)}</strong><small>{timeAgo(String(item.createdAt))}</small></div></div>)}</div>}
+    <button className="text-button" onClick={()=>void post("/notifications/read",{}).then(()=>load())}>Mark all as read</button>
   </div>;
 }
 
@@ -948,4 +1007,284 @@ function StoryViewer({ story, onClose, onPrevious, onNext }: { story: Story; onC
     </div>
     <button className="story-arrow next" onClick={onNext}><ArrowRight size={24} /></button>
   </motion.div>;
+}
+
+
+type GroupSummary = {
+  id:string; worldId:string; title:string; context:string; autonomous:number; pace:string;
+  maxMessages:number; participationMode:string; paused:number; characterCount:number; lastMessage:string|null;
+};
+
+function GroupChatsPage({worlds,characters,onOpen,notify}:{
+  worlds:World[];characters:Character[];onOpen:(id:string)=>void;notify:(message:string)=>void;
+}) {
+  const [groups,setGroups]=useState<GroupSummary[]>([]);
+  const [worldId,setWorldId]=useState("");
+  const [selected,setSelected]=useState<string[]>([]);
+  const [title,setTitle]=useState("");
+  const [context,setContext]=useState("");
+  const [autonomous,setAutonomous]=useState(true);
+  const [pace,setPace]=useState("balanced");
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [worldCharacters,setWorldCharacters]=useState<Character[]>([]);
+  useEffect(()=>{
+    if(!worldId){setWorldCharacters([]);return;}
+    let alive=true;
+    void api<{characters:Character[]}>("/worlds/"+worldId).then(r=>{if(alive)setWorldCharacters(r.characters);}).catch(()=>{if(alive)setWorldCharacters(characters);});
+    return()=>{alive=false;};
+  },[worldId,characters]);
+  const load=useCallback(async()=>{
+    try { const result=await api<{groups:GroupSummary[]}>("/group-chats");setGroups(result.groups); }
+    catch(err){setError(err instanceof Error?err.message:"Could not load group chats.");}
+  },[]);
+  useEffect(()=>{void load();},[load]);
+  useEffect(()=>{if(!worldId&&worlds.length)setWorldId(worlds[0].id);},[worldId,worlds]);
+  async function create(event:FormEvent){
+    event.preventDefault();setBusy(true);setError("");
+    try{
+      const result=await post<{id:string}>("/group-chats",{
+        worldId,title,context,characterIds:selected,autonomous,pace,maxMessages:5,participationMode:"participant"
+      });
+      await load();setTitle("");setContext("");setSelected([]);notify("Group chat created.");onOpen(result.id);
+    }catch(err){setError(err instanceof Error?err.message:"Could not create group chat.");}
+    finally{setBusy(false);}
+  }
+  async function toggle(group:GroupSummary,field:"paused"|"autonomous",value:boolean){
+    try{
+      await api("/group-chats/"+group.id,{method:"PATCH",body:JSON.stringify({[field]:value})});
+      await load();
+    }catch(err){notify(err instanceof Error?err.message:"Could not update group chat.");}
+  }
+  return <div className="wide-page">
+    <div className="page-heading"><div><span className="eyebrow">CHARACTERS TALK TO EACH OTHER</span><h1>Group chats</h1><p>Create private rooms where a cast of characters can talk, pause naturally and remember the conversation.</p></div></div>
+    <div className="feature-split">
+      <section className="feature-panel">
+        <h2>Create a group</h2><p className="muted small">Add at least two characters from one of your worlds.</p>
+        <form className="stack-form" onSubmit={create}>
+          <label>World<select value={worldId} onChange={e=>{setWorldId(e.target.value);setSelected([]);}} required>
+            <option value="">Choose a world</option>{worlds.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
+          </select></label>
+          <label>Group name<input value={title} onChange={e=>setTitle(e.target.value)} required maxLength={80} placeholder="The after-class group" /></label>
+          <label>Group context<textarea rows={3} value={context} onChange={e=>setContext(e.target.value)} maxLength={2000} placeholder="How the people know each other, what they usually talk about and the group dynamic..." /></label>
+          <label>Participants<select multiple size={Math.min(6,Math.max(3,worldCharacters.length))} value={selected} onChange={e=>setSelected(Array.from(e.target.selectedOptions).map(o=>o.value))}>
+            {worldCharacters.map(ch=><option key={ch.id} value={ch.id}>{ch.name} · @{ch.username}</option>)}
+          </select></label>
+          <label className="inline-check"><input type="checkbox" checked={autonomous} onChange={e=>setAutonomous(e.target.checked)}/> Allow autonomous conversation bursts</label>
+          <label>Conversation pace<select value={pace} onChange={e=>setPace(e.target.value)}><option value="slow">Slow</option><option value="balanced">Balanced</option><option value="active">Active</option></select></label>
+          {error&&<p className="form-error">{error}</p>}
+          <button className="primary-button" disabled={busy||selected.length<2||!worldId}>{busy?"Creating…":"Create group chat"}</button>
+        </form>
+      </section>
+      <section className="feature-panel">
+        <div className="section-subheading"><h2>Your groups</h2><span>{groups.length} conversations</span></div>
+        {groups.length===0?<div className="empty-state compact"><Users size={24}/><h3>No groups yet</h3><p>Groups you create appear here.</p></div>:
+          <div className="group-list">{groups.map(group=><article className="group-row" key={group.id}>
+            <span className="world-symbol"><Users size={19}/></span>
+            <div className="group-row-main"><strong>{group.title}</strong><span>{group.characterCount} characters · {group.pace} pace</span><small>{group.lastMessage||group.context||"No messages yet"}</small>
+              <div className="group-row-controls"><label><input type="checkbox" checked={Boolean(group.autonomous)} onChange={e=>void toggle(group,"autonomous",e.target.checked)}/> Autonomous</label><label><input type="checkbox" checked={Boolean(group.paused)} onChange={e=>void toggle(group,"paused",e.target.checked)}/> Paused</label></div>
+            </div>
+            <button className="secondary-button" onClick={()=>onOpen(group.id)}>Open</button>
+          </article>)}</div>}
+      </section>
+    </div>
+    <p className="security-note"><ShieldCheck size={16}/> Group conversations and their memories are scoped to the world and the members of that conversation.</p>
+  </div>;
+}
+
+type SimulationSettings = {
+  autonomyEnabled:boolean;socialFrequency:string;proactiveDMs:boolean;proactiveDMFrequency:string;
+  quietHoursStart:string|null;quietHoursEnd:string|null;groupChatsEnabled:boolean;notificationsEnabled:boolean;characterToCharacterActivity:boolean;
+};
+type AutonomySettings = {
+  sociability:number;initiative:number;postingFrequency:number;commentFrequency:number;messagingFrequency:number;
+  groupParticipation:number;preferredTopics:string[];quietStart:string|null;quietEnd:string|null;enabled:number;
+};
+
+function SimulationSettingsPage({worlds,characters,notify}:{
+  worlds:World[];characters:Character[];notify:(message:string)=>void;
+}) {
+  const [settings,setSettings]=useState<SimulationSettings>({
+    autonomyEnabled:true,socialFrequency:"balanced",proactiveDMs:true,proactiveDMFrequency:"balanced",
+    quietHoursStart:"23:00",quietHoursEnd:"08:00",groupChatsEnabled:true,notificationsEnabled:true,characterToCharacterActivity:true
+  });
+  const [worldId,setWorldId]=useState("");
+  const [worldSettings,setWorldSettings]=useState<Record<string,unknown>>({});
+  const [characterId,setCharacterId]=useState("");
+  const [worldCharacters,setWorldCharacters]=useState<Character[]>([]);
+  const [autonomy,setAutonomy]=useState<AutonomySettings|null>(null);
+  const [topics,setTopics]=useState("");
+  const [loading,setLoading]=useState(false);
+  useEffect(()=>{void api<{settings:SimulationSettings}>("/settings/simulation").then(r=>setSettings(r.settings)).catch(e=>notify(e.message));},[notify]);
+  useEffect(()=>{if(!worldId&&worlds.length)setWorldId(worlds[0].id);},[worldId,worlds]);
+  useEffect(()=>{
+    if(!worldId){setWorldCharacters([]);setCharacterId("");return;}
+    let alive=true;
+    void api<{characters:Character[]}>("/worlds/"+worldId).then(r=>{if(alive){setWorldCharacters(r.characters);setCharacterId("");}}).catch(()=>undefined);
+    return()=>{alive=false;};
+  },[worldId]);
+  useEffect(()=>{
+    if(!worldId)return;
+    let alive=true;
+    void api<{settings:Record<string,unknown>}>("/worlds/"+worldId+"/settings").then(r=>{if(alive)setWorldSettings(r.settings);}).catch(()=>undefined);
+    return()=>{alive=false;};
+  },[worldId]);
+  useEffect(()=>{
+    if(!worldId||!characterId){setAutonomy(null);return;}
+    let alive=true;
+    void api<{autonomy:AutonomySettings}>("/worlds/"+worldId+"/characters/"+characterId+"/autonomy")
+      .then(r=>{if(alive){const value={...r.autonomy,preferredTopics:Array.isArray(r.autonomy.preferredTopics)?r.autonomy.preferredTopics:JSON.parse(String(r.autonomy.preferredTopics||"[]"))};setAutonomy(value);setTopics(value.preferredTopics.join(", "));}})
+      .catch(()=>undefined);
+    return()=>{alive=false;};
+  },[worldId,characterId]);
+  async function saveGlobal(){
+    setLoading(true);
+    try{const r=await api<{settings:SimulationSettings}>("/settings/simulation",{method:"PATCH",body:JSON.stringify(settings)});setSettings(r.settings);notify("Simulation settings saved.");}
+    catch(e){notify(e instanceof Error?e.message:"Could not save settings.");}
+    finally{setLoading(false);}
+  }
+  async function saveWorld(){
+    if(!worldId)return;
+    setLoading(true);
+    try{const r=await api<{settings:Record<string,unknown>}>("/worlds/"+worldId+"/settings",{method:"PATCH",body:JSON.stringify(worldSettings)});setWorldSettings(r.settings);notify("World simulation settings saved.");}
+    catch(e){notify(e instanceof Error?e.message:"Could not save world settings.");}
+    finally{setLoading(false);}
+  }
+  async function saveAutonomy(){
+    if(!worldId||!characterId||!autonomy)return;
+    setLoading(true);
+    try{
+      await api("/worlds/"+worldId+"/characters/"+characterId+"/autonomy",{method:"PATCH",body:JSON.stringify({...autonomy,preferredTopics:topics.split(",").map(v=>v.trim()).filter(Boolean)})});
+      notify("Character behaviour saved.");
+    }catch(e){notify(e instanceof Error?e.message:"Could not save character settings.");}
+    finally{setLoading(false);}
+  }
+  return <div className="wide-page">
+    <div className="page-heading"><div><span className="eyebrow">HOW THE SOCIAL WORLD BEHAVES</span><h1>Simulation settings</h1><p>Control character initiative, proactive messages, world clocks and background activity.</p></div></div>
+    <div className="settings-body simulation-settings">
+      <aside className="settings-nav"><span className="active"><SlidersHorizontal size={16}/> Global</span><span><Globe2 size={16}/> World</span><span><Users size={16}/> Character</span></aside>
+      <section className="settings-content">
+        <div className="settings-section-title"><div className="settings-icon"><Sparkles size={18}/></div><div><h2>Global behaviour</h2><p>Balanced defaults avoid constant notifications or repetitive character activity.</p></div></div>
+        <div className="setting-row"><div><strong>Autonomous simulation</strong><span>Allow characters to notice and interact with eligible public activity.</span></div><input type="checkbox" checked={settings.autonomyEnabled} onChange={e=>setSettings({...settings,autonomyEnabled:e.target.checked})}/></div>
+        <label className="setting-row"><div><strong>Social activity frequency</strong><span>Controls how often characters consider posting or reacting.</span></div><select value={settings.socialFrequency} onChange={e=>setSettings({...settings,socialFrequency:e.target.value})}><option value="rare">Rare</option><option value="low">Low</option><option value="balanced">Balanced</option><option value="high">High</option></select></label>
+        <div className="setting-row"><div><strong>Proactive direct messages</strong><span>Characters can contact you first when their initiative and cooldown permit it.</span></div><input type="checkbox" checked={settings.proactiveDMs} onChange={e=>setSettings({...settings,proactiveDMs:e.target.checked})}/></div>
+        <label className="setting-row"><div><strong>Message frequency</strong><span>Controls the minimum time between proactive messages.</span></div><select value={settings.proactiveDMFrequency} onChange={e=>setSettings({...settings,proactiveDMFrequency:e.target.value})}><option value="rare">Rare</option><option value="low">Low</option><option value="balanced">Balanced</option><option value="high">High</option></select></label>
+        <div className="setting-row"><div><strong>Autonomous group chats</strong><span>Allow group members to talk in bounded bursts.</span></div><input type="checkbox" checked={settings.groupChatsEnabled} onChange={e=>setSettings({...settings,groupChatsEnabled:e.target.checked})}/></div>
+        <div className="setting-row"><div><strong>Character-to-character activity</strong><span>Characters can respond selectively to other characters in their world.</span></div><input type="checkbox" checked={settings.characterToCharacterActivity} onChange={e=>setSettings({...settings,characterToCharacterActivity:e.target.checked})}/></div>
+        <div className="setting-row"><div><strong>Activity notifications</strong><span>Show messages and social activity in your notification list.</span></div><input type="checkbox" checked={settings.notificationsEnabled} onChange={e=>setSettings({...settings,notificationsEnabled:e.target.checked})}/></div>
+        <div className="settings-divider"/>
+        <div className="section-subheading"><h3>Quiet hours</h3><span>UTC server time</span></div>
+        <div className="form-row"><label>Start<input type="time" value={settings.quietHoursStart??""} onChange={e=>setSettings({...settings,quietHoursStart:e.target.value||null})}/></label><label>End<input type="time" value={settings.quietHoursEnd??""} onChange={e=>setSettings({...settings,quietHoursEnd:e.target.value||null})}/></label></div>
+        <button className="primary-button" disabled={loading} onClick={()=>void saveGlobal()}>Save global settings</button>
+        <div className="settings-divider"/>
+        <div className="settings-section-title"><div className="settings-icon"><Globe2 size={18}/></div><div><h2>World settings</h2><p>Override the default autonomy and clock behaviour for an individual world.</p></div></div>
+        <label>World<select value={worldId} onChange={e=>setWorldId(e.target.value)}><option value="">Choose world</option>{worlds.map(w=><option value={w.id} key={w.id}>{w.name}</option>)}</select></label>
+        {worldId&&<>
+          <div className="setting-row"><div><strong>World autonomy</strong><span>Enable independent social actions in this world.</span></div><input type="checkbox" checked={worldSettings.autonomyEnabled!==false} onChange={e=>setWorldSettings({...worldSettings,autonomyEnabled:e.target.checked})}/></div>
+          <div className="setting-row"><div><strong>World clock</strong><span>Advance simulated time in the background.</span></div><input type="checkbox" checked={worldSettings.clockEnabled!==false} onChange={e=>setWorldSettings({...worldSettings,clockEnabled:e.target.checked})}/></div>
+          <label>Real minutes per game hour<input type="number" min={1} max={1440} value={Number(worldSettings.realMinutesPerGameHour??60)} onChange={e=>setWorldSettings({...worldSettings,realMinutesPerGameHour:Number(e.target.value)})}/></label>
+          <button className="primary-button" disabled={loading} onClick={()=>void saveWorld()}>Save world settings</button>
+        </>}
+        <div className="settings-divider"/>
+        <div className="settings-section-title"><div className="settings-icon"><UserRound size={18}/></div><div><h2>Character behaviour</h2><p>Personalities affect initiative; these controls tune each character's level of activity.</p></div></div>
+        <label>Character<select value={characterId} onChange={e=>setCharacterId(e.target.value)}><option value="">Choose character</option>{worldCharacters.map(ch=><option key={ch.id} value={ch.id}>{ch.name}</option>)}</select></label>
+        {autonomy&&<>
+          {(["sociability","initiative","postingFrequency","commentFrequency","messagingFrequency","groupParticipation"] as const).map(field=><label className="range-setting" key={field}><span>{field.replace(/[A-Z]/g,m=>" "+m).toLowerCase()} <strong>{autonomy[field]}</strong></span><input type="range" min={0} max={100} value={autonomy[field]} onChange={e=>setAutonomy({...autonomy,[field]:Number(e.target.value)})}/></label>)}
+          <label>Preferred topics (comma separated)<input value={topics} onChange={e=>setTopics(e.target.value)} placeholder="music, university, sport"/></label>
+          <label className="setting-row"><div><strong>Enable this character</strong><span>Allow social activity and proactive decisions.</span></div><input type="checkbox" checked={Boolean(autonomy.enabled)} onChange={e=>setAutonomy({...autonomy,enabled:e.target.checked?1:0})}/></label>
+          <button className="primary-button" disabled={loading} onClick={()=>void saveAutonomy()}>Save character behaviour</button>
+        </>}
+      </section>
+    </div>
+  </div>;
+}
+
+function ActivitiesPage({worlds,characters,notify}:{
+  worlds:World[];characters:Character[];notify:(message:string)=>void;
+}) {
+  const [worldId,setWorldId]=useState("");
+  const [activities,setActivities]=useState<Array<Record<string,unknown>>>([]);
+  const [title,setTitle]=useState("");
+  const [description,setDescription]=useState("");
+  const [location,setLocation]=useState("");
+  const [selected,setSelected]=useState<string[]>([]);
+  const load=useCallback(async(id:string)=>{
+    if(!id){setActivities([]);return;}
+    try{const r=await api<{activities:Array<Record<string,unknown>>}>("/worlds/"+id+"/activities");setActivities(r.activities);}
+    catch(e){notify(e instanceof Error?e.message:"Could not load activities.");}
+  },[notify]);
+  useEffect(()=>{if(!worldId&&worlds.length)setWorldId(worlds[0].id);},[worldId,worlds]);
+  useEffect(()=>{void load(worldId);},[worldId,load]);
+  async function create(event:FormEvent){
+    event.preventDefault();
+    try{
+      await post("/worlds/"+worldId+"/activities",{title,description,location,characterIds:selected});
+      setTitle("");setDescription("");setLocation("");setSelected([]);await load(worldId);notify("Activity created.");
+    }catch(e){notify(e instanceof Error?e.message:"Could not create activity.");}
+  }
+  async function complete(id:string){
+    try{await post("/activities/"+id+"/complete",{outcome:"Activity completed in the world."});await load(worldId);notify("Activity completed and XP awarded.");}
+    catch(e){notify(e instanceof Error?e.message:"Could not complete activity.");}
+  }
+  return <div className="wide-page">
+    <div className="page-heading"><div><span className="eyebrow">WORLD EVENTS AND PLANS</span><h1>Activities</h1><p>Create meetups and shared experiences for your characters.</p></div></div>
+    <div className="feature-split">
+      <section className="feature-panel"><h2>Plan something</h2><form className="stack-form" onSubmit={create}>
+        <label>World<select required value={worldId} onChange={e=>setWorldId(e.target.value)}><option value="">Choose world</option>{worlds.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+        <label>Activity title<input required minLength={2} maxLength={100} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Coffee after class"/></label>
+        <label>Description<textarea rows={3} maxLength={1200} value={description} onChange={e=>setDescription(e.target.value)} placeholder="What is happening?"/></label>
+        <label>Location<input value={location} onChange={e=>setLocation(e.target.value)} maxLength={120}/></label>
+        <label>Invite characters<select multiple size={4} value={selected} onChange={e=>setSelected(Array.from(e.target.selectedOptions).map(o=>o.value))}>{characters.map(ch=><option value={ch.id} key={ch.id}>{ch.name}</option>)}</select></label>
+        <button className="primary-button" disabled={!worldId}>Create activity</button>
+      </form></section>
+      <section className="feature-panel"><h2>World activities</h2>{activities.length===0?<p className="muted small">No activities in this world yet.</p>:activities.map(a=><div className="activity-row" key={String(a.id)}><div><strong>{String(a.title)}</strong><p>{String(a.description||"")}</p><span>{String(a.status)} · {String(a.participantCount)} participants</span></div>{a.status!=="completed"&&<button className="secondary-button" onClick={()=>void complete(String(a.id))}>Complete</button>}</div>)}</section>
+    </div>
+  </div>;
+}
+
+function InvestigationsPage({worlds,notify}:{
+  worlds:World[];notify:(message:string)=>void;
+}) {
+  const [worldId,setWorldId]=useState("");
+  const [investigations,setInvestigations]=useState<Array<Record<string,unknown>>>([]);
+  const [title,setTitle]=useState("");
+  const [target,setTarget]=useState("");
+  const [selected,setSelected]=useState<Record<string,unknown>|null>(null);
+  const [answer,setAnswer]=useState("");
+  const load=useCallback(async(id:string)=>{
+    if(!id){setInvestigations([]);return;}
+    try{const r=await api<{investigations:Array<Record<string,unknown>>}>("/worlds/"+id+"/investigations");setInvestigations(r.investigations);}
+    catch(e){notify(e instanceof Error?e.message:"Could not load investigations.");}
+  },[notify]);
+  useEffect(()=>{if(!worldId&&worlds.length)setWorldId(worlds[0].id);},[worldId,worlds]);
+  useEffect(()=>{void load(worldId);setSelected(null);},[worldId,load]);
+  async function create(event:FormEvent){
+    event.preventDefault();
+    try{await post("/worlds/"+worldId+"/investigations",{title,targetName:target,targetProfile:"Fictional investigation target"});setTitle("");setTarget("");await load(worldId);notify("Investigation created.");}
+    catch(e){notify(e instanceof Error?e.message:"Could not create investigation.");}
+  }
+  async function open(id:string){
+    try{const r=await api<{investigation:Record<string,unknown>;clues:Array<Record<string,unknown>>}>("/investigations/"+id);setSelected({...r.investigation,clues:r.clues});}
+    catch(e){notify(e instanceof Error?e.message:"Could not open investigation.");}
+  }
+  async function solve(clueId:string){
+    if(!selected)return;
+    try{await post("/investigations/"+String(selected.id)+"/clues/"+clueId+"/solve",{answer});setAnswer("");await open(String(selected.id));await load(worldId);notify("Clue solved.");}
+    catch(e){notify(e instanceof Error?e.message:"That answer was not accepted.");}
+  }
+  return <div className="wide-page">
+    <div className="page-heading"><div><span className="eyebrow">FICTIONAL WORLD GAMEPLAY</span><h1>Investigations</h1><p>Follow clues and solve fictional puzzles contained entirely inside your world.</p></div></div>
+    <div className="feature-split">
+      <section className="feature-panel"><label>World<select value={worldId} onChange={e=>setWorldId(e.target.value)}><option value="">Choose world</option>{worlds.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+        <form className="stack-form" onSubmit={create}><label>Investigation title<input value={title} onChange={e=>setTitle(e.target.value)} required maxLength={100}/></label><label>Fictional target name<input value={target} onChange={e=>setTarget(e.target.value)} required maxLength={80}/></label><button className="primary-button" disabled={!worldId}>Start investigation</button></form>
+        <div className="settings-divider"/><h3>Saved investigations</h3>{investigations.map(inv=><button className="investigation-row" key={String(inv.id)} onClick={()=>void open(String(inv.id))}><strong>{String(inv.title)}</strong><span>{String(inv.targetName)} · Level {String(inv.accessLevel)}</span></button>)}
+      </section>
+      <section className="feature-panel"><h2>{selected?String(selected.title):"Clue board"}</h2>{!selected?<p className="muted small">Choose an investigation to see its unlocked clues and enter solutions.</p>:
+        <>
+          <p className="muted small">Target: {String(selected.targetName)} · Access level {String(selected.accessLevel)} · Suspicion {String(selected.suspicion)}</p>
+          {(selected.clues as Array<Record<string,unknown>>??[]).map(clue=><article className="clue-card" key={String(clue.id)}><span className="eyebrow">CLUE {String(clue.unlockLevel)}</span><strong>{String(clue.title)}</strong><p>{String(clue.body)}</p><small>{String(clue.hint)}</small>{clue.status!=="discovered"&&<form onSubmit={e=>{e.preventDefault();void solve(String(clue.id));}}><input value={answer} onChange={e=>setAnswer(e.target.value)} placeholder="Enter clue solution"/><button className="secondary-button">Submit answer</button></form>}<span className="clue-status">{String(clue.status)}</span></article>)}
+        </>}
+      </section>
+    </div>
+  </div>;
 }
