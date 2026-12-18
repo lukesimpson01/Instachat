@@ -87,7 +87,8 @@ async function requestCompletion(config: ProviderConfig, task: ModelTask, messag
         max_tokens: task === "world_generation" ? 5000 : task === "character_research" ? 3000 : 1200,
         ...(jsonMode ? { response_format: { type: "json_object" } } : {})
       }),
-      signal: controller.signal
+      signal: controller.signal,
+      redirect: "error"
     });
     const durationMs = Date.now() - started;
     const body = await response.json().catch(() => ({})) as { error?: { message?: string }; choices?: Array<{ finish_reason?: string; message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };

@@ -38,6 +38,7 @@
 }
 
 * { box-sizing: border-box; }
+.root-shell { position: relative; min-height: 100vh; }
 body { margin: 0; min-width: 320px; min-height: 100vh; background: #fff; }
 button, input, textarea, select { font: inherit; }
 button { color: inherit; cursor: pointer; }

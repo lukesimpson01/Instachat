@@ -42,7 +42,7 @@ function timeAgo(value: string) {
   if (hours < 24) return hours + "h";
   return Math.floor(hours / 24) + "d";
 }
-function Avatar({ src, name, size = "md", ring = false }: { src?: string | null; name: string; size?: "sm" | "md" | "lg"; ring?: boolean }) {
+function Avatar({ src, name, size = "md", ring = false }: { src?: string | null; name: string; size?: "sm" | "md" | "lg" | "xl"; ring?: boolean }) {
   return <span className={"avatar avatar-" + size + (ring ? " avatar-ring" : "")}>
     {src ? <img src={src} alt={name} loading="lazy" /> : <span>{initials(name)}</span>}
   </span>;
@@ -86,7 +86,7 @@ function AuthView({ onAuth }: { onAuth: (user: User) => void }) {
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
-  const [starting, setStarting] = useState(true);
+  const [splashVisible, setSplashVisible] = useState(true);
   const [page, setPage] = useState<Page>("home");
   const [posts, setPosts] = useState<PostItem[]>([]);
   const [stories, setStories] = useState<Story[]>([]);
@@ -148,20 +148,25 @@ export default function App() {
         const result = await api<{ user: User }>("/auth/me");
         if (alive) {
           setUser(result.user);
-          const [feed, storyData, worldData, characterData, conversationsData] = await Promise.all([
+          const [feed, storyData, worldData, characterData, conversationsData, latestGeneration] = await Promise.all([
             api<{ posts: PostItem[] }>("/feed"), api<{ stories: Story[] }>("/stories"),
             api<{ worlds: World[] }>("/worlds"), api<{ characters: Character[] }>("/characters"),
-            api<{ conversations: Conversation[] }>("/conversations")
+            api<{ conversations: Conversation[] }>("/conversations"),
+            api<{ job: GenerationJob | null; worldName: string | null }>("/generation/latest")
           ]);
           if (alive) {
             setPosts(feed.posts); setStories(storyData.stories); setWorlds(worldData.worlds);
             setCharacters(characterData.characters); setConversations(conversationsData.conversations);
+            if (latestGeneration.job) {
+              setJob(latestGeneration.job);
+              setJobWorld({ name: latestGeneration.worldName || "Your world" });
+            }
           }
         }
       } catch { /* An unauthenticated visitor is shown the sign-in screen. */ }
       finally {
         const delay = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 60 : 1650;
-        window.setTimeout(() => { if (alive) setStarting(false); }, delay);
+        window.setTimeout(() => { if (alive) setSplashVisible(false); }, delay);
       }
     };
     void boot();
@@ -224,7 +229,14 @@ export default function App() {
 
   async function authenticated(userValue: User) {
     setUser(userValue);
-    try { await loadSocial(); } catch { /* Page-level empty states can recover on refresh. */ }
+    try {
+      await loadSocial();
+      const latest = await api<{ job: GenerationJob | null; worldName: string | null }>("/generation/latest");
+      if (latest.job) {
+        setJob(latest.job);
+        setJobWorld({ name: latest.worldName || "Your world" });
+      }
+    } catch { /* Page-level empty states can recover on refresh. */ }
     setPage("home");
   }
 
@@ -427,13 +439,17 @@ export default function App() {
     setShowAccountSwitcher(true);
   }
 
-  if (starting) return <AnimatePresence><motion.div className="splash-screen" initial={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.38 }}>
-    <motion.div className="splash-logo" initial={{ opacity: 0, scale: 0.82 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.8, ease: [0.2, 0, 0, 1] }}>
-      <Camera size={46} strokeWidth={1.8} />
-    </motion.div>
-  </motion.div></AnimatePresence>;
+  if (!user) return <div className="root-shell">
+    <AuthView onAuth={authenticated} />
+    <AnimatePresence>
+      {splashVisible && <motion.div key="splash" className="splash-screen" initial={{ opacity: 1 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.42, ease: [0.4, 0, 1, 1] }}>
+        <motion.div className="splash-logo" initial={{ opacity: 0, scale: 0.82 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.8, ease: [0.2, 0, 0, 1] }}>
+          <Camera size={46} strokeWidth={1.8} />
+        </motion.div>
+      </motion.div>}
+    </AnimatePresence>
+  </div>;
 
-  if (!user) return <AuthView onAuth={authenticated} />;
 
   const navItems: Array<{ id: Page; label: string; icon: typeof House }> = [
     { id: "home", label: "Home", icon: House }, { id: "search", label: "Search", icon: Search },
@@ -441,7 +457,7 @@ export default function App() {
     { id: "messages", label: "Messages", icon: MessagesSquare }, { id: "notifications", label: "Notifications", icon: Bell }
   ];
 
-  return <div className="app-frame">
+  return <div className="root-shell"><div className="app-frame">
     <aside className="left-rail">
       <button className="rail-brand" title="InstaChat" onClick={() => setPage("home")}><Camera size={23} /></button>
       <nav className="rail-nav">
@@ -554,6 +570,14 @@ export default function App() {
       <button className="secondary-button full-width" onClick={() => { setShowAccountSwitcher(false); void signOut(); }}>Sign in to another account</button>
       <p className="form-hint">Account switching keeps your saved sessions separate. Sign out to use another account on this browser.</p>
     </Modal>}
+  </div>
+  <AnimatePresence>
+    {splashVisible && <motion.div key="splash" className="splash-screen" initial={{ opacity: 1 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.42, ease: [0.4, 0, 1, 1] }}>
+      <motion.div className="splash-logo" initial={{ opacity: 0, scale: 0.82 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.8, ease: [0.2, 0, 0, 1] }}>
+        <Camera size={46} strokeWidth={1.8} />
+      </motion.div>
+    </motion.div>}
+  </AnimatePresence>
   </div>;
 }
 

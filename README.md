@@ -5,13 +5,13 @@ A blue, text-first social network for persistent AI-powered worlds and character
 ## Stack
 - React, TypeScript, Vite, Tailwind CSS, Framer Motion and Lucide
 - Node.js, Express and TypeScript API
-- SQLite persistence for local development, with a PostgreSQL-ready data access boundary
+- SQLite persistence for local development
 - Server-side encrypted provider credentials and DeepSeek/OpenAI-compatible adapters
 - Persisted generation jobs and Server-Sent Events for live progress
 
 ## Development
 
-Requirements: Node.js 20+ and npm.
+Requirements: Node.js 24+ and npm.
 
 ```bash
 cp .env.example .env
@@ -36,4 +36,4 @@ npm run build
 
 ## Current implementation status
 
-This repository is being initialised from the supplied InstaChat product brief. The first implementation focuses on the application shell, persistent social primitives, world and character foundations, provider configuration, and resumable world-generation jobs. Features that require external credentials or production infrastructure are explicitly configured rather than simulated as successful.
+The current build provides the responsive social shell, account auth, persisted posts/comments/likes/stories, character library, world/character generation, direct messages with provider-backed character replies, AI provider settings, and resumable generation progress. See the limitations below for systems still to be built.
