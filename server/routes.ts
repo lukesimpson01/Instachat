@@ -191,7 +191,7 @@ router.post("/stories", (req, res) => {
 });
 
 router.get("/worlds", (req, res) => {
-  const rows = db.prepare("SELECT w.id,w.name,w.description,w.day_number AS dayNumber,w.current_date AS currentDate,w.current_time AS currentTime,w.paused,w.created_at AS createdAt,(SELECT COUNT(*) FROM world_characters wc WHERE wc.world_id=w.id) AS characterCount FROM worlds w WHERE w.owner_id=? ORDER BY w.updated_at DESC")
+  const rows = db.prepare('SELECT w.id,w.name,w.description,w.day_number AS dayNumber,w."current_date" AS currentDate,w."current_time" AS currentTime,w.paused,w.created_at AS createdAt,(SELECT COUNT(*) FROM world_characters wc WHERE wc.world_id=w.id) AS characterCount FROM worlds w WHERE w.owner_id=? ORDER BY w.updated_at DESC')
     .all(authenticatedId(req));
   res.json({ worlds: rows });
 });
@@ -218,7 +218,7 @@ router.post("/worlds", (req, res) => {
     timePeriod: parsed.data.timePeriod ?? "", playerPersona: parsed.data.playerPersona ?? {},
     rules: [], socialNorms: [], startingSituation: parsed.data.description
   };
-  db.prepare("INSERT INTO worlds (id,owner_id,name,description,scenario_json,current_date,current_time,day_number,paused,time_scale,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+  db.prepare('INSERT INTO worlds (id,owner_id,name,description,scenario_json,"current_date","current_time",day_number,paused,time_scale,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(id, userId, parsed.data.name, parsed.data.description, JSON.stringify(scenario), stamp.slice(0, 10), stamp.slice(11, 16), 1, 0, 1, stamp, stamp);
   const job = createGenerationJob(userId, id);
   res.status(201).json({ worldId: id, generation: job });
@@ -226,7 +226,7 @@ router.post("/worlds", (req, res) => {
 
 router.get("/worlds/:id", (req, res) => {
   const userId = authenticatedId(req);
-  const world = db.prepare("SELECT id,name,description,scenario_json AS scenario,day_number AS dayNumber,current_date AS currentDate,current_time AS currentTime,paused,time_scale AS timeScale,created_at AS createdAt FROM worlds WHERE id=? AND owner_id=?")
+  const world = db.prepare('SELECT id,name,description,scenario_json AS scenario,day_number AS dayNumber,"current_date" AS currentDate,"current_time" AS currentTime,paused,time_scale AS timeScale,created_at AS createdAt FROM worlds WHERE id=? AND owner_id=?')
     .get(req.params.id, userId) as Record<string, unknown> | undefined;
   if (!world) return res.status(404).json({ error: "World not found." });
   const characters = db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl,c.personality_json AS personality FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY c.name")
@@ -480,7 +480,7 @@ router.delete("/settings/ai/providers/:id", (req, res) => {
 });
 
 router.get("/worlds/:id/clock", (req, res) => {
-  const world = db.prepare("SELECT day_number AS dayNumber,current_date AS currentDate,current_time AS currentTime,paused,time_scale AS timeScale FROM worlds WHERE id=? AND owner_id=?")
+  const world = db.prepare('SELECT day_number AS dayNumber,"current_date" AS currentDate,"current_time" AS currentTime,paused,time_scale AS timeScale FROM worlds WHERE id=? AND owner_id=?')
     .get(req.params.id, authenticatedId(req));
   if (!world) return res.status(404).json({ error: "World not found." });
   res.json({ clock: world });
@@ -488,7 +488,7 @@ router.get("/worlds/:id/clock", (req, res) => {
 
 router.post("/worlds/:id/clock/:action", (req, res) => {
   const userId = authenticatedId(req);
-  const world = db.prepare("SELECT id,day_number,current_date,current_time,paused FROM worlds WHERE id=? AND owner_id=?")
+  const world = db.prepare('SELECT id,day_number,"current_date","current_time",paused FROM worlds WHERE id=? AND owner_id=?')
     .get(req.params.id, userId) as { id: string; day_number: number; current_date: string; current_time: string; paused: number } | undefined;
   if (!world) return res.status(404).json({ error: "World not found." });
   const action = req.params.action;
@@ -501,6 +501,6 @@ router.post("/worlds/:id/clock/:action", (req, res) => {
     db.prepare('UPDATE worlds SET day_number=?,"current_date"=?,"current_time"=?,updated_at=? WHERE id=?')
       .run(world.day_number + (date.toISOString().slice(0, 10) !== world.current_date ? 1 : 0), date.toISOString().slice(0, 10), date.toISOString().slice(11, 16), now(), world.id);
   } else return res.status(400).json({ error: "Unknown clock action." });
-  const updated = db.prepare("SELECT day_number AS dayNumber,current_date AS currentDate,current_time AS currentTime,paused FROM worlds WHERE id=?").get(world.id);
+  const updated = db.prepare('SELECT day_number AS dayNumber,"current_date" AS currentDate,"current_time" AS currentTime,paused FROM worlds WHERE id=?').get(world.id);
   res.json({ clock: updated });
 });

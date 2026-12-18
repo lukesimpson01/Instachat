@@ -142,7 +142,14 @@ try {
   const latest = await call("/api/generation/latest");
   if (latest.job?.id !== world.generation.id) throw new Error("Latest generation job could not be resumed.");
 
+  const clockBefore = await call("/api/worlds/" + world.worldId + "/clock");
   await call("/api/worlds/" + world.worldId + "/clock/advance", { method: "POST", body: {} });
+  const clockAfter = await call("/api/worlds/" + world.worldId + "/clock");
+  const beforeTime = new Date(clockBefore.clock.currentDate + "T" + clockBefore.clock.currentTime + ":00.000Z");
+  const afterTime = new Date(clockAfter.clock.currentDate + "T" + clockAfter.clock.currentTime + ":00.000Z");
+  if (afterTime.getTime() - beforeTime.getTime() !== 60 * 60 * 1000) {
+    throw new Error("World clock did not persist exactly one simulated hour.");
+  }
   const worldDetail = await call("/api/worlds/" + world.worldId);
   if (!worldDetail.world?.name) throw new Error("Persisted world could not be loaded.");
 
