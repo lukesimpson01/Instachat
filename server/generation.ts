@@ -129,7 +129,7 @@ async function runGeneration(jobId: string) {
     const existing = db.prepare("SELECT COUNT(*) AS count FROM world_characters WHERE world_id=?").get(base.worldId) as { count: number };
     if (existing.count === 0) {
       const createCharacter = db.prepare("INSERT INTO characters (id,owner_id,name,username,bio,avatar_url,kind,personality_json,created_at,updated_at) VALUES(?,?,?,?,?,NULL,'original',?,?,?)");
-      const joinWorld = db.prepare("INSERT OR IGNORE INTO world_characters (world_id,character_id,role,local_context_json,joined_at) VALUES(?,?,'member','{}',?)");
+      const joinWorld = db.prepare("INSERT OR IGNORE INTO world_characters (world_id,character_id,role,local_context_json,joined_at) VALUES(?,?,'main','{}',?)");
       db.transaction(() => {
         for (const character of output.characters) {
           const characterId = newId();
@@ -151,6 +151,21 @@ async function runGeneration(jobId: string) {
         if (from && to && from !== to) insertRelationship.run(base.worldId, from, to, relation.friendship, relation.trust, relation.label, now());
       }
     })();
+    const initialCharacters=db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl,c.kind,c.personality_json AS personality,c.social_links_json AS socialLinks,wc.role,wc.local_context_json AS localContext FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY c.name")
+      .all(base.worldId);
+    for(const character of initialCharacters as Array<{id:string}>){
+      ensureCharacterSoul(base.worldId,character.id,base.ownerId);
+    }
+    const initialRelationships=db.prepare("SELECT character_id AS characterId,target_id AS targetId,friendship,trust,affection,attraction,respect,loyalty,rivalry,label FROM character_relationships WHERE world_id=?")
+      .all(base.worldId);
+    const initialAutonomy=db.prepare("SELECT * FROM character_autonomy WHERE world_id=?").all(base.worldId);
+    const existingSnapshot=db.prepare("SELECT 1 FROM world_initial_snapshots WHERE world_id=?").get(base.worldId);
+    if(!existingSnapshot){
+      const initialWorld=db.prepare('SELECT name,description,scenario_json AS scenario,"current_date" AS currentDate,"current_time" AS currentTime,day_number AS dayNumber,paused,time_scale AS timeScale FROM worlds WHERE id=?')
+        .get(base.worldId);
+      db.prepare("INSERT INTO world_initial_snapshots (world_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,?)")
+        .run(base.worldId,JSON.stringify({world:initialWorld,characters:initialCharacters,relationships:initialRelationships,autonomy:initialAutonomy}),now(),now());
+    }
     updateJob(jobId, { stage: "relationship_generation" }, "relationship_generation", "completed");
     updateJob(jobId, { stage: "social_initialisation" }, "social_initialisation", "running");
     const scenario = JSON.parse(base.scenario) as Record<string, unknown>;
