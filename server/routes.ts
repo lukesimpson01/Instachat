@@ -94,11 +94,11 @@ router.get("/feed", (req, res) => {
     if(worldId){if(!isWorldMember(worldId,userId))return res.status(404).json({error:"World not found."});params.push(worldId);}
   } else if(tab==="Trending") order="likeCount DESC,p.created_at DESC";
   const rows=db.prepare(`
-    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,p.media_url AS mediaUrl,p.image_prompt AS imagePrompt,p.media_kind AS mediaKind,
+    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,p.media_url AS mediaUrl,p.image_prompt AS imagePrompt,p.media_kind AS mediaKind,p.media_url AS mediaUrl,p.image_prompt AS imagePrompt,p.media_kind AS mediaKind,
       CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
       CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
       CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
-      p.actor_type AS actorType,p.actor_id AS actorId,p.hacked AS hacked,
+      p.actor_type AS actorType,p.actor_id AS actorId,p.hacked AS hacked,p.media_url AS mediaUrl,p.image_prompt AS imagePrompt,p.media_kind AS mediaKind,
       (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likeCount,
       (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount,
       EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id=p.id AND l.user_id=?) AS liked,
@@ -112,7 +112,7 @@ router.get("/feed", (req, res) => {
 router.get("/posts/:id", (req, res) => {
   const userId = authenticatedId(req);
   const postItem = db.prepare(`
-    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,
+    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,p.media_url AS mediaUrl,p.image_prompt AS imagePrompt,p.media_kind AS mediaKind,
       CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
       CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
       CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
@@ -581,7 +581,7 @@ router.get("/users/:id", (req, res) => {
   if (!account) return res.status(404).json({error:"Account not found."});
   const following = Boolean(db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(userId,account.id));
   const rawPosts = db.prepare(`
-    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,
+    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,p.media_url AS mediaUrl,p.image_prompt AS imagePrompt,p.media_kind AS mediaKind,
       u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl,
       (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likeCount,
       (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount,
@@ -687,7 +687,7 @@ router.get("/search", (req, res) => {
     .all(userId,activeWorld?.worldId??null,activeWorld?.worldId??null,userId,needle,needle);
   const worlds = db.prepare("SELECT id,name,description FROM worlds WHERE owner_id=? AND (name LIKE ? OR description LIKE ?) LIMIT 12").all(userId, needle, needle);
   const rawPosts = db.prepare(`
-    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,
+    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,p.media_url AS mediaUrl,p.image_prompt AS imagePrompt,p.media_kind AS mediaKind,
       CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
       CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
       CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
