@@ -104,7 +104,6 @@ export default function App() {
   const [providerCatalog, setProviderCatalog] = useState<ProviderOption[]>([]);
   const [usage, setUsage] = useState<Array<Record<string, unknown>>>([]);
   const [activeWorldId, setActiveWorldId] = useState<string | null>(null);
-  const [worldSessionReady, setWorldSessionReady] = useState(false);
   const [worldTransition, setWorldTransition] = useState<WorldTransitionState | null>(null);
   const [notificationCount, setNotificationCount] = useState(0);
   const [toast, setToast] = useState("");
@@ -228,7 +227,6 @@ export default function App() {
         }
       } catch { /* An unauthenticated visitor is shown the sign-in screen. */ }
       finally {
-        setWorldSessionReady(true);
         const delay=window.matchMedia("(prefers-reduced-motion: reduce)").matches?60:950;
         window.setTimeout(()=>{
           if(!alive)return;
@@ -766,7 +764,7 @@ export default function App() {
     {openedPostId && <PostDetailModal postId={openedPostId} onClose={closePostDetail} onShare={sharePost} notify={notify} />}
     {openedProfileId && <ProfileDetailModal userId={openedProfileId} onClose={() => setOpenedProfileId(null)} onOpenPost={id => { setOpenedProfileId(null); openPost(id); }} onMessage={startUserConversation} />}
     {followerList && <FollowerListModal userId={followerList.userId} kind={followerList.kind} onClose={()=>setFollowerList(null)} onOpenProfile={id=>{setFollowerList(null);setOpenedProfileId(id);}} onFollow={toggleFollow} />}
-    {worldTransition && <WorldTransition transition={worldTransition} />}
+    <AnimatePresence>{worldTransition && <WorldTransition transition={worldTransition} />}</AnimatePresence>
     {shareTarget && <SharePostModal item={shareTarget} conversations={conversations} characters={characters}
       onClose={() => setShareTarget(null)} onSend={sendPostToRecipient} onSent={loadSocial} onCopyLink={() => copyPostLink(shareTarget)} />}
 
@@ -1521,6 +1519,32 @@ function ProfileDetailModal({userId,onClose,onOpenPost,onMessage}:{
       <div className="profile-detail-posts"><strong>Posts</strong>{detail.posts.length?detail.posts.map(item=><button key={item.id} onClick={()=>onOpenPost(item.id)}><span>{item.content}</span><small>{item.likeCount} likes · {item.commentCount} comments</small><ArrowUpRight size={15}/></button>):<p className="muted small">No posts available.</p>}</div>
     </>}
   </Modal>;
+}
+
+function WorldTransition({transition}: {transition:WorldTransitionState}) {
+  const fallback=Array.from({length:5},(_,index)=>({id:"placeholder-"+index,name:"Character "+(index+1),username:"character",avatarUrl:null}));
+  const cast=transition.characters.length?transition.characters.slice(0,8):fallback;
+  const leaving=transition.mode==="leaving";
+  return <motion.div className="world-transition-overlay" role="status" aria-live="polite"
+    initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} transition={{duration:.22}}>
+    <motion.section className="world-transition-panel" initial={{opacity:0,y:10,scale:.985}} animate={{opacity:1,y:0,scale:1}} exit={{opacity:0,y:-6,scale:.99}} transition={{duration:.28,ease:[.2,.7,.2,1]}}>
+      <div className="world-transition-visual">
+        <div className="world-transition-ring ring-outer"/><div className="world-transition-ring ring-inner"/>
+        <div className="world-transition-center"><Camera size={22}/><span>{leaving?"SAVING WORLD":"ENTERING WORLD"}</span><strong>{transition.name}</strong><small>{leaving?"Preserving your world state":"Bringing your characters together"}</small></div>
+        <div className="world-transition-orbit">
+          {cast.map((character,index)=><div className="world-transition-avatar" key={character.id} style={{"--orbit-index":index,"--orbit-total":cast.length} as CSSProperties}>
+            <Avatar name={character.name} src={character.avatarUrl} size="md"/>
+          </div>)}
+        </div>
+      </div>
+      <div className="world-transition-copy">
+        <span className="eyebrow">{leaving?"WORLD SAVEPOINT":"SOCIAL WORLD"}</span>
+        <h2>{leaving?"Saving your world":"Your world is coming to life"}</h2>
+        <p>{leaving?"Posts, reactions, messages, relationships and character memories are being kept in your local database.":"Restoring the social timeline, character cast and their ongoing relationships."}</p>
+        <div className="world-transition-progress"><span/></div>
+      </div>
+    </motion.section>
+  </motion.div>;
 }
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
