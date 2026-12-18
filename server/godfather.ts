@@ -147,22 +147,29 @@ function buildWorldContext(worldId:string,ownerId:string) {
     LEFT JOIN character_moderation m ON m.world_id=wc.world_id AND m.character_id=c.id
     WHERE wc.world_id=? ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,c.name`)
     .all(worldId,worldId) as Array<{id:string;name:string;username:string;bio:string;personality:string;role:string;moderation:string;posts:number}>;
-  const posts=db.prepare(`SELECT p.id,p.content,p.hacked,p.created_at AS createdAt,c.name,c.username,
+  const playerProfile=db.prepare("SELECT username,display_name AS displayName,bio,avatar_url AS avatarUrl FROM world_profiles WHERE world_id=? AND user_id=?").get(worldId,ownerId);
+  const posts=db.prepare(`SELECT p.id,p.content,p.hacked,p.created_at AS createdAt,
+    COALESCE(c.name,wp.display_name) AS author,COALESCE(c.username,wp.username) AS username,
     (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likes
     FROM posts p LEFT JOIN characters c ON p.actor_type='character' AND c.id=p.actor_id
+    LEFT JOIN world_profiles wp ON wp.world_id=p.world_id AND wp.user_id=p.owner_id
     WHERE p.world_id=? ORDER BY p.created_at DESC LIMIT 35`).all(worldId);
-  const postComments=db.prepare(`SELECT c.content,p.id AS postId,COALESCE(ch.name,u.display_name) AS author
+  const postComments=db.prepare(`SELECT c.content,p.id AS postId,COALESCE(ch.name,wp.display_name,u.display_name) AS author,
+    COALESCE(ch.username,wp.username,u.username) AS authorUsername
     FROM comments c JOIN posts p ON p.id=c.post_id LEFT JOIN characters ch ON c.actor_type='character' AND ch.id=c.actor_id
     LEFT JOIN users u ON c.actor_type='user' AND u.id=c.owner_id
+    LEFT JOIN world_profiles wp ON wp.world_id=p.world_id AND wp.user_id=c.owner_id
     WHERE p.world_id=? ORDER BY c.created_at DESC LIMIT 40`).all(worldId);
   const relationships=db.prepare(`SELECT a.username AS fromUser,b.username AS toUser,r.friendship,r.trust,r.respect,r.loyalty,r.rivalry,r.label
     FROM character_relationships r JOIN characters a ON a.id=r.character_id
     JOIN characters b ON r.target_id='character:'||b.id WHERE r.world_id=? ORDER BY r.updated_at DESC LIMIT 80`).all(worldId);
   const conversations=db.prepare(`SELECT c.title,m.sender_type AS senderType,m.sender_id AS senderId,m.content,m.created_at AS createdAt,
-    COALESCE(ch.name,u.display_name) AS senderName
+    COALESCE(ch.name,wp.display_name,u.display_name) AS senderName,
+    COALESCE(ch.username,wp.username,u.username) AS senderUsername
     FROM messages m JOIN conversations c ON c.id=m.conversation_id
     LEFT JOIN characters ch ON m.sender_type='character' AND ch.id=m.sender_id
     LEFT JOIN users u ON m.sender_type='user' AND u.id=m.sender_id
+    LEFT JOIN world_profiles wp ON wp.world_id=c.world_id AND wp.user_id=m.sender_id
     WHERE c.world_id=? ORDER BY m.created_at DESC LIMIT 70`).all(worldId);
   const activities=db.prepare("SELECT title,description,status,outcome,created_at AS createdAt FROM activities WHERE world_id=? ORDER BY created_at DESC LIMIT 25").all(worldId);
   const investigations=db.prepare("SELECT title,target_name AS targetName,target_profile AS targetProfile,status,suspicion,access_level AS accessLevel FROM fictional_investigations WHERE world_id=? ORDER BY created_at DESC LIMIT 15").all(worldId);
@@ -179,16 +186,18 @@ function buildWorldContext(worldId:string,ownerId:string) {
   const ownedWorlds=db.prepare('SELECT id,name,description,"current_date" AS currentDate,"current_time" AS currentTime,day_number AS dayNumber FROM worlds WHERE owner_id=? ORDER BY updated_at DESC LIMIT 12')
     .all(ownerId);
   const crossWorldPosts=db.prepare(`SELECT p.id,p.world_id AS worldId,w.name AS worldName,p.content,p.hacked,p.created_at AS createdAt,
-      COALESCE(ch.name,u.display_name) AS author,COALESCE(ch.username,u.username) AS username
+      COALESCE(ch.name,wp.display_name,u.display_name) AS author,COALESCE(ch.username,wp.username,u.username) AS username
     FROM posts p JOIN worlds w ON w.id=p.world_id
     LEFT JOIN characters ch ON p.actor_type='character' AND ch.id=p.actor_id
     LEFT JOIN users u ON p.owner_id=u.id
+    LEFT JOIN world_profiles wp ON wp.world_id=p.world_id AND wp.user_id=p.owner_id
     WHERE w.owner_id=? AND p.world_id<>? ORDER BY p.created_at DESC LIMIT 35`).all(ownerId,worldId);
   const crossWorldMessages=db.prepare(`SELECT w.name AS worldName,c.title,m.sender_type AS senderType,m.content,m.created_at AS createdAt,
-      COALESCE(ch.name,u.display_name) AS senderName
+      COALESCE(ch.name,wp.display_name,u.display_name) AS senderName
     FROM messages m JOIN conversations c ON c.id=m.conversation_id JOIN worlds w ON w.id=c.world_id
     LEFT JOIN characters ch ON m.sender_type='character' AND ch.id=m.sender_id
     LEFT JOIN users u ON m.sender_type='user' AND u.id=m.sender_id
+    LEFT JOIN world_profiles wp ON wp.world_id=c.world_id AND wp.user_id=m.sender_id
     WHERE w.owner_id=? AND c.world_id<>? ORDER BY m.created_at DESC LIMIT 45`).all(ownerId,worldId);
   const globalRelationships=db.prepare(`SELECT w.name AS worldName,a.username AS fromUser,r.target_id AS targetId,r.friendship,r.trust,r.respect,r.loyalty,r.rivalry,r.label
     FROM character_relationships r JOIN worlds w ON w.id=r.world_id JOIN characters a ON a.id=r.character_id
@@ -198,7 +207,7 @@ function buildWorldContext(worldId:string,ownerId:string) {
     WHERE w.owner_id=? AND (c.username='godfather' OR c.personality_json LIKE '%godfatherAgent%')
     ORDER BY m.importance DESC,m.created_at DESC LIMIT 80`).all(ownerId);
   return JSON.stringify({
-    currentWorld:{world,characters,characterSouls,profileViews,moderation,randomEvents,posts,comments:postComments,relationships,conversations,activities,investigations,rumours,events},
+    currentWorld:{world,playerProfile,characters,characterSouls,profileViews,moderation,randomEvents,posts,comments:postComments,relationships,conversations,activities,investigations,rumours,events},
     ownerWorlds:ownedWorlds,recentPostsFromOtherWorlds:crossWorldPosts,
     recentConversationsFromOtherWorlds:crossWorldMessages,relationshipOverview:globalRelationships,
     GodfatherLongTermMemories:godfatherMemories,
