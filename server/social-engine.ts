@@ -52,7 +52,7 @@ function getVisibleEvent(event:SocialEvent,worldOwnerId:string) {
   if(event.visibility==="private"||event.visibility==="hidden") return null;
   if(event.eventType==="post.created") {
     const post=db.prepare("SELECT id,owner_id AS ownerId,content,visibility,actor_type AS actorType,actor_id AS actorId,media_url AS mediaUrl,image_prompt AS imagePrompt FROM posts WHERE id=?")
-      .get(event.entityId) as {id:string;ownerId:string;content:string;visibility:string;actorType:string;actorId:string|null}|undefined;
+      .get(event.entityId) as {id:string;ownerId:string;content:string;mediaUrl:string|null;imagePrompt:string|null;visibility:string;actorType:string;actorId:string|null}|undefined;
     if(!post||post.visibility==="private") return null;
     if(post.visibility==="followers"&&!db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(worldOwnerId,post.ownerId)) return null;
     let viral=false;try{viral=Boolean((JSON.parse(event.metadata||"{}") as {viral?:boolean}).viral);}catch{}
