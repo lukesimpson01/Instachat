@@ -759,8 +759,8 @@ export default function App() {
         setCommentDraft={setCommentDraft} submitComment={submitComment} setStoryIndex={setStoryIndex}
         setShowStoryForm={setShowStoryForm} activeWorld={worlds.find(w => w.id === activeWorldId) ?? null} worlds={worlds}
         setActiveWorldId={setActiveWorldId} updateClock={updateWorldClock} job={job} jobWorld={jobWorld}
-        onCreateWorld={()=>setShowCreateWorld(true)} onViewWorlds={()=>setPage("worlds")} onEnterWorld={enterWorld} onExitWorld={exitWorld} onResumeWorld={loadJob} />}
-      {page === "worlds" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={world=>void enterWorld(world)} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld}
+        onCreateWorld={()=>setShowCreateWorld(true)} onViewWorlds={()=>setPage("worlds")} onEnterWorld={enterWorld} onExitWorld={exitWorld} onResumeWorld={loadJob} onManageWorld={openWorldManager} />}
+      {page === "worlds" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={world=>void enterWorld(world)} onManage={openWorldManager} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld}
         onRetry={async () => {
           if (!job) return;
           try { const result = await post<{ job: GenerationJob }>("/generation/" + job.id + "/retry"); setJob(result.job); }
@@ -786,7 +786,7 @@ export default function App() {
         }} onDeleted={async () => {
           const p = await api<{ providers: Provider[] }>("/settings/ai/providers"); setProviders(p.providers); notify("Provider removed.");
         }} />}
-      {page === "world" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={w => { setWorldDetail(w); setActiveWorldId(w.id); setPage("home"); }} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld} onRetry={() => undefined} onOpenSettings={() => setPage("settings")} worldDetail={worldDetail} updateClock={updateWorldClock} />}
+      {page === "world" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={w => { setWorldDetail(w); setActiveWorldId(w.id); setPage("home"); }} onManage={openWorldManager} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld} onRetry={() => undefined} onOpenSettings={() => setPage("settings")} worldDetail={worldDetail} updateClock={updateWorldClock} />}
         </motion.div>
       </AnimatePresence>
     </main>
@@ -870,9 +870,9 @@ export default function App() {
   </div>;
 }
 
-function WorldHub({worlds,activeWorld,job,jobWorld,onCreate,onView,onEnter,onExit,onResume}:{
+function WorldHub({worlds,activeWorld,job,jobWorld,onCreate,onView,onEnter,onExit,onResume,onManage}:{
   worlds:World[];activeWorld:World|null;job:GenerationJob|null;jobWorld:{name:string;characters?:Character[]}|null;
-  onCreate:()=>void;onView:()=>void;onEnter:(world:{id:string;name:string})=>void;onExit:()=>void;onResume:(id:string,name:string)=>void;
+  onCreate:()=>void;onView:()=>void;onEnter:(world:{id:string;name:string})=>void;onExit:()=>void;onResume:(id:string,name:string)=>void;onManage:(world:{id:string;name:string})=>void;
 }) {
   return <section className={"world-hub"+(activeWorld?" is-active":"")}>
     <div className="world-hub-heading">
@@ -888,12 +888,12 @@ function WorldHub({worlds,activeWorld,job,jobWorld,onCreate,onView,onEnter,onExi
     {job&&job.status!=="completed"&&<GenerationPanel job={job} worldName={jobWorld?.name??"Your world"} onRetry={()=>onResume(job.id,jobWorld?.name??"Your world")} onOpenSettings={onView}/>}
     {activeWorld?<div className="world-active-summary">
       <div className="world-active-meta"><span className="world-live-dot"/><strong>World session active</strong><small>Day {activeWorld.dayNumber} · {activeWorld.currentDate} · {activeWorld.currentTime}</small></div>
-      <button className="text-button" onClick={onView}>Switch world <ArrowUpRight size={14}/></button>
+      <div className="world-hub-actions"><button className="text-button" onClick={()=>onManage(activeWorld)}>Manage <SettingsIcon size={14}/></button><button className="text-button" onClick={onView}>Switch world <ArrowUpRight size={14}/></button></div>
     </div>:<div className="world-hub-list">
       {worlds.slice(0,4).map(world=><div className="world-hub-row" key={world.id}>
         <span className="world-hub-icon"><Globe2 size={18}/></span>
         <div><strong>{world.name}</strong><small>{world.characterCount} characters · Day {world.dayNumber} · {world.currentTime}</small></div>
-        <button className="text-button" onClick={()=>onEnter(world)}>Enter <ArrowRight size={14}/></button>
+        <div className="world-hub-row-actions"><button className="text-button" onClick={()=>onManage(world)}>Manage</button><button className="text-button" onClick={()=>onEnter(world)}>Enter <ArrowRight size={14}/></button></div>
       </div>)}
       {!worlds.length&&<p className="world-hub-empty">Your worlds will appear here after you create one.</p>}
       <button className="world-hub-view" onClick={onView}>View all worlds <ArrowUpRight size={14}/></button>
@@ -910,12 +910,12 @@ function HomePage(props: {
   activeWorld: World | null; worlds: World[]; setActiveWorldId: (v: string | null) => void;
   updateClock: (v: "pause" | "resume" | "advance") => void;
   job:GenerationJob|null;jobWorld:{name:string;characters?:Character[]}|null;
-  onCreateWorld:()=>void;onViewWorlds:()=>void;onEnterWorld:(world:{id:string;name:string})=>void;onExitWorld:()=>void;onResumeWorld:(id:string,name:string)=>void;
+  onCreateWorld:()=>void;onViewWorlds:()=>void;onEnterWorld:(world:{id:string;name:string})=>void;onExitWorld:()=>void;onResumeWorld:(id:string,name:string)=>void;onManageWorld:(world:{id:string;name:string})=>void;
 }) {
   return <div className="content-grid">
     <section className="feed-column">
       <WorldHub worlds={props.worlds} activeWorld={props.activeWorld} job={props.job} jobWorld={props.jobWorld}
-        onCreate={props.onCreateWorld} onView={props.onViewWorlds} onEnter={props.onEnterWorld} onExit={props.onExitWorld} onResume={props.onResumeWorld}/>
+        onCreate={props.onCreateWorld} onView={props.onViewWorlds} onEnter={props.onEnterWorld} onExit={props.onExitWorld} onResume={props.onResumeWorld} onManage={props.onManageWorld}/>
       <div className="story-rail">
         <button className="story-item" onClick={() => props.setShowStoryForm(true)}>
           <span className="story-add-wrap"><Avatar src={props.user.avatar_url} name={props.user.display_name} size="lg" /><span className="add-bubble"><Plus size={13} /></span></span>
@@ -994,7 +994,7 @@ function HomePage(props: {
 }
 
 function WorldsPage(props: {
-  worlds: World[]; onCreate: () => void; onOpen: (w: World) => void; onResume: (id: string, name: string) => void;
+  worlds: World[]; onCreate: () => void; onOpen: (w: World) => void; onManage:(w:World)=>void; onResume: (id: string, name: string) => void;
   onRefresh: () => Promise<void>; job: GenerationJob | null; jobWorld: { name: string; characters?: Character[] } | null;
   onRetry: () => void; onOpenSettings: () => void; worldDetail: World | null;
   updateClock: (v: "pause" | "resume" | "advance") => void;
@@ -1007,7 +1007,7 @@ function WorldsPage(props: {
       <div className="world-list">{props.worlds.map(world => <div className="world-row" key={world.id}>
         <div className="world-symbol"><Globe2 size={20} /></div>
         <div className="world-info"><strong>{world.name}</strong><p>{world.description}</p><span>{world.characterCount} characters · Day {world.dayNumber} · {world.currentTime}</span></div>
-        <button className="text-button" onClick={() => props.onOpen(world)}>Open <ArrowUpRight size={15} /></button>
+        <div className="world-row-actions"><button className="text-button" onClick={() => props.onManage(world)}>Manage <SettingsIcon size={14}/></button><button className="text-button" onClick={() => props.onOpen(world)}>Open <ArrowUpRight size={15} /></button></div>
       </div>)}</div>}
     {props.worldDetail && <div className="world-detail-strip"><div><span className="eyebrow">SELECTED WORLD</span><h2>{props.worldDetail.name}</h2><p>Day {props.worldDetail.dayNumber} · {props.worldDetail.currentDate} · {props.worldDetail.currentTime}</p></div>
       <div className="clock-actions"><button className="secondary-button" onClick={() => props.updateClock(props.worldDetail?.paused ? "resume" : "pause")}>{props.worldDetail.paused ? <Play size={15} /> : <Pause size={15} />}{props.worldDetail.paused ? "Resume clock" : "Pause clock"}</button><button className="secondary-button" onClick={() => props.updateClock("advance")}>Advance time</button></div>
