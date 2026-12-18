@@ -1125,7 +1125,9 @@ function ExplorePage({ onSearch, onWorlds, onCharacters }: { onSearch: () => voi
   </div>;
 }
 
-function NotificationsPage() {
+function NotificationsPage({onOpen,notify}:{
+  onOpen:(item:Record<string,unknown>)=>void;notify:(message:string)=>void;
+}) {
   const [items,setItems]=useState<Array<Record<string,unknown>>>([]);
   const [invites,setInvites]=useState<Array<Record<string,unknown>>>([]);
   const [busy,setBusy]=useState(false);
@@ -1133,18 +1135,30 @@ function NotificationsPage() {
     const [n,i]=await Promise.all([api<{notifications:Array<Record<string,unknown>>}>("/notifications"),api<{invites:Array<Record<string,unknown>>}>("/world-invites")]);
     setItems(n.notifications);setInvites(i.invites);
   },[]);
-  useEffect(()=>{void load().catch(()=>undefined);},[load]);
+  useEffect(()=>{void load().catch(error=>notify(error instanceof Error?error.message:"Could not load notifications."));},[load,notify]);
   async function respond(id:string,accept:boolean){
     setBusy(true);
-    try{await post("/world-invites/"+id+"/respond",{accept});await load();}
-    catch(err){setItems(old=>old); }
+    try{await post("/world-invites/"+id+"/respond",{accept});await load();notify(accept?"World invitation accepted.":"Invitation declined.");}
+    catch(err){notify(err instanceof Error?err.message:"Could not update invitation.");}
     finally{setBusy(false);}
   }
-  return <div className="narrow-page"><span className="eyebrow">YOUR ACTIVITY</span><h1>Notifications</h1>
-    {invites.length>0&&<section className="invite-list"><h3>World invitations</h3>{invites.map(invite=><div className="invite-row" key={String(invite.id)}><div><strong>{String(invite.worldName)}</strong><span>Invited by @{String(invite.invitedBy)}</span></div><button className="secondary-button" disabled={busy} onClick={()=>void respond(String(invite.id),false)}>Decline</button><button className="primary-button" disabled={busy} onClick={()=>void respond(String(invite.id),true)}>Accept</button></div>)}</section>}
-    {items.length===0&&invites.length===0?<div className="empty-state"><Bell size={26}/><h3>You're all caught up</h3><p>Likes, comments and character activity will appear here as they happen.</p></div>:
-      <div className="notification-list">{items.map(item=><div className="notification-row" key={String(item.id)}><span className="notification-dot"/><div><strong>{String(item.message)}</strong><small>{timeAgo(String(item.createdAt))}</small></div></div>)}</div>}
-    <button className="text-button" onClick={()=>void post("/notifications/read",{}).then(()=>load())}>Mark all as read</button>
+  async function markRead(){
+    try{await post("/notifications/read",{});await load();}
+    catch(err){notify(err instanceof Error?err.message:"Could not mark notifications as read.");}
+  }
+  return <div className="narrow-page notifications-page">
+    <div className="page-heading"><div><span className="eyebrow">YOUR ACTIVITY</span><h1>Notifications</h1><p>Likes, comments, follows and messages from your social world.</p></div><button className="text-button" onClick={()=>void markRead()}>Mark all as read</button></div>
+    {invites.length>0&&<section className="invite-list"><h3>World invitations</h3>{invites.map(invite=><div className="invite-row" key={String(invite.id)}>
+      <span className="notification-avatar"><Globe2 size={18}/></span><div><strong>{String(invite.worldName)}</strong><span>Invited by @{String(invite.invitedBy)}</span></div>
+      <button className="secondary-button" disabled={busy} onClick={()=>void respond(String(invite.id),false)}>Decline</button><button className="primary-button" disabled={busy} onClick={()=>void respond(String(invite.id),true)}>Accept</button>
+    </div>)}</section>}
+    {items.length===0&&invites.length===0?<div className="empty-state"><Bell size={26}/><h3>You're all caught up</h3><p>When people follow, like, comment or message you, you'll see it here.</p></div>:
+      <div className="notification-list">{items.map(item=><button className={"notification-row"+(item.readAt?" read":" unread")} key={String(item.id)} onClick={()=>onOpen(item)}>
+        {item.avatarUrl?<Avatar src={String(item.avatarUrl)} name={String(item.displayName||item.username||"User")} size="md"/>:<span className="notification-avatar"><Bell size={17}/></span>}
+        <span className="notification-copy"><strong>{String(item.message)}</strong><small>{item.username?"@"+String(item.username)+" · ":""}{timeAgo(String(item.createdAt))}</small></span>
+        {item.kind==="post_like"||item.kind==="post_comment"?<span className="notification-type"><Heart size={17}/></span>:item.kind==="character_dm"?<span className="notification-type"><MessageCircle size={17}/></span>:<ArrowUpRight size={16}/>}
+        {!item.readAt&&<span className="notification-unread-dot"/>}
+      </button>)}</div>}
   </div>;
 }
 
