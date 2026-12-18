@@ -1,4 +1,5 @@
 import { db, newId, now } from "./db.js";
+import { rememberInSoul } from "./souls.js";
 
 type MemoryRow = {
   id:string;summary:string;details:string;memoryType:string;sourceType:string;sourceId:string;
@@ -39,6 +40,7 @@ export function storeMemory(input: MemoryInput) {
       input.memoryType ?? "social_interaction",(input.details ?? "").slice(0,3000),
       JSON.stringify(input.peopleInvolved ?? []),clamp(input.confidence ?? .8),
       input.privacyScope ?? "world",input.scopeId ?? null);
+  rememberInSoul({worldId:input.worldId,characterId:input.characterId,summary,ownerId:undefined});
   return id;
 }
 
