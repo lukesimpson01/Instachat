@@ -13,6 +13,8 @@ import { isWorldMember, canReadPost } from "./permissions.js";
 
 export const router = Router();
 
+type PostRecord = { id:string; ownerId:string; worldId:string|null; content:string; visibility:string; createdAt:string; username:string; displayName:string; avatarUrl:string|null; actorType?:string; actorId?:string|null; likeCount:number; commentCount:number; liked?:number; saved?:number };
+
 function recordEvent(input: {
   worldId?: string | null; actorType: string; actorId: string; type: string;
   entityId?: string | null; visibility?: string; metadata?: Record<string, unknown>;
@@ -120,7 +122,7 @@ router.get("/posts/:id", (req, res) => {
     FROM posts p JOIN users u ON u.id=p.owner_id
     LEFT JOIN characters ch ON p.actor_type='character' AND ch.id=p.actor_id
     WHERE p.id=?
-  `).get(userId,userId,req.params.id) as (PostItem & { ownerId:string;worldId:string|null;visibility:string }) | undefined;
+  `).get(userId,userId,req.params.id) as (PostRecord & { ownerId:string;worldId:string|null;visibility:string }) | undefined;
   if (!postItem || !canReadPost(userId,postItem)) return res.status(404).json({error:"Post not found."});
   const comments = db.prepare(`
     SELECT c.id,c.parent_id AS parentId,c.content,c.created_at AS createdAt,
@@ -483,7 +485,7 @@ router.get("/users/:id", (req, res) => {
     FROM posts p JOIN users u ON u.id=p.owner_id
     WHERE p.owner_id=? AND (p.visibility='public' OR p.visibility='followers' OR p.owner_id=?)
     ORDER BY p.created_at DESC LIMIT 40
-  `).all(userId,userId,account.id,userId) as Array<PostItem & {ownerId:string;worldId:string|null;visibility:string}>;
+  `).all(userId,userId,account.id,userId) as Array<PostRecord & {ownerId:string;worldId:string|null;visibility:string}>;
   const posts = rawPosts.filter(item=>canReadPost(userId,item));
   res.json({user:{...account,following,postCount:posts.length},posts});
 });
@@ -539,7 +541,7 @@ router.get("/search", (req, res) => {
     LEFT JOIN characters ch ON p.actor_type='character' AND ch.id=p.actor_id
     WHERE (p.visibility='public' OR p.owner_id=? OR (p.visibility='followers' AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=p.owner_id)))
       AND p.content LIKE ? ORDER BY p.created_at DESC LIMIT 30
-  `).all(userId,userId,needle) as Array<PostItem & {ownerId:string;worldId:string|null;visibility:string}>;
+  `).all(userId,userId,needle) as Array<PostRecord & {ownerId:string;worldId:string|null;visibility:string}>;
   const posts = rawPosts.filter(item=>canReadPost(userId,item)).slice(0,12);
   res.json({ users, characters, worlds, posts });
 });
