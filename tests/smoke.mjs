@@ -110,6 +110,15 @@ try {
   const comments = await call("/api/posts/" + post.id + "/comments");
   if (comments.comments?.length !== 1) throw new Error("Comment did not persist.");
 
+  const postDetail = await call("/api/posts/" + post.id);
+  if (postDetail.post?.id !== post.id || postDetail.comments?.length !== 1) {
+    throw new Error("Post detail did not return the original post and its comment thread.");
+  }
+  const accountDetail = await call("/api/users/" + me.user.id);
+  if (accountDetail.user?.id !== me.user.id || !accountDetail.posts?.some(item => item.id === post.id)) {
+    throw new Error("Account detail did not return the user's accessible posts.");
+  }
+
   const story = await call("/api/stories", {
     method: "POST",
     body: { content: "Smoke test story.", background: "#1877F2", audience: "public" }
@@ -171,6 +180,22 @@ try {
   }});
   await call("/api/worlds/" + world.worldId + "/characters", { method: "POST", body: { characterId: c1.id } });
   await call("/api/worlds/" + world.worldId + "/characters", { method: "POST", body: { characterId: c2.id } });
+
+  const characterConversation = await call("/api/conversations", {
+    method: "POST", body: { characterId: c1.id, title: c1.name }
+  });
+  const sharedPost = await call("/api/conversations/" + characterConversation.id + "/share-content", {
+    method: "POST", body: { contentType: "post", contentId: post.id, note: "Look at this post." }
+  });
+  const conversationMessages = await call("/api/conversations/" + characterConversation.id + "/messages");
+  const attachedPostMessage = conversationMessages.messages?.find(item => item.id === sharedPost.messageId);
+  if (attachedPostMessage?.sharedType !== "post" || attachedPostMessage.sharedId !== post.id) {
+    throw new Error("A shared post was not attached to the character DM.");
+  }
+  const sharedReferences = await call("/api/conversations/" + characterConversation.id + "/shared");
+  if (!sharedReferences.items?.some(item => item.contentType === "post" && item.contentId === post.id)) {
+    throw new Error("Shared content reference was not persisted for the conversation.");
+  }
 
   const autonomy = await call("/api/worlds/" + world.worldId + "/characters/" + c1.id + "/autonomy");
   if (!autonomy.autonomy) throw new Error("Character autonomy defaults were not created.");
@@ -254,7 +279,7 @@ try {
   const signedOut = await fetch(baseUrl + "/api/auth/me");
   if (signedOut.status !== 401) throw new Error("Logout did not invalidate the session.");
 
-  process.stdout.write("InstaChat runtime smoke test passed: frontend, auth, post/feed/like/comment, story, world persistence, blocked generation and logout.\n");
+  process.stdout.write("InstaChat runtime smoke test passed: frontend, auth, post/feed/detail/share references, comments, account profiles, stories, world persistence, character messaging, blocked generation and logout.\n");
 } catch (error) {
   process.stderr.write((error instanceof Error ? error.stack : String(error)) + "\n" + serverOutput);
   process.exitCode = 1;
