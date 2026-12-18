@@ -2,8 +2,21 @@ import { db, newId, now } from "./db.js";
 import { generateWithAI } from "./ai.js";
 import { adjustRelationship } from "./relationships.js";
 import { storeMemory } from "./memory.js";
+import { canReadPost } from "./permissions.js";
+import { enqueueJob } from "./queue.js";
 
 const activeReplies = new Set<string>();
+
+type SharedMessage = {
+  id:string;senderType:string;content:string;createdAt:string;
+  sharedType:string|null;sharedId:string|null;
+};
+type PostRow = {
+  id:string;ownerId:string;worldId:string|null;visibility:string;content:string;
+  username:string;displayName:string;createdAt:string;likeCount:number;
+  commentCount:number;avatarUrl:string|null;
+};
+type SearchIntent = { query:string; posts:boolean; accounts:boolean };
 
 export function enqueueCharacterReply(conversationId: string, ownerId: string) {
   if (activeReplies.has(conversationId)) return;
@@ -11,6 +24,142 @@ export function enqueueCharacterReply(conversationId: string, ownerId: string) {
   setImmediate(() => {
     void generateCharacterReply(conversationId, ownerId).finally(() => activeReplies.delete(conversationId));
   });
+}
+
+function loadReadablePost(postId:string,userId:string):PostRow|null {
+  const item=db.prepare(`
+    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.visibility,p.content,p.created_at AS createdAt,
+      CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
+      CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
+      CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
+      (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likeCount,
+      (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount
+    FROM posts p JOIN users u ON u.id=p.owner_id
+    LEFT JOIN characters ch ON p.actor_type='character' AND ch.id=p.actor_id
+    WHERE p.id=?
+  `).get(postId) as PostRow|undefined;
+  return item&&canReadPost(userId,item)?item:null;
+}
+
+function formatPostContext(post:PostRow,userId:string) {
+  const comments=db.prepare(`
+    SELECT c.content,
+      CASE WHEN c.actor_type='character' THEN ch.name ELSE u.display_name END AS author
+    FROM comments c
+    LEFT JOIN users u ON c.actor_type='user' AND u.id=c.owner_id
+    LEFT JOIN characters ch ON c.actor_type='character' AND ch.id=c.actor_id
+    WHERE c.post_id=? ORDER BY c.created_at DESC LIMIT 16
+  `).all(post.id) as Array<{content:string;author:string|null}>;
+  const thread=comments.reverse().map(comment=>"@"+(comment.author||"someone")+": "+comment.content.slice(0,220));
+  return [
+    "Post ID: "+post.id,
+    "Author: @"+post.username+" ("+post.displayName+")",
+    "Published: "+post.createdAt,
+    "Caption: "+post.content.slice(0,1000),
+    "Engagement: "+post.likeCount+" likes, "+post.commentCount+" comments.",
+    "Recent discussion (oldest to newest):",
+    thread.length?thread.join("\n"):"No comments yet."
+  ].join("\n");
+}
+
+function buildSharedContext(conversationId:string,userId:string,recent:SharedMessage[]) {
+  const blocks:string[]=[];
+  for(const message of recent.filter(item=>item.sharedType&&item.sharedId).slice(0,6)){
+    if(message.sharedType==="post"){
+      const post=loadReadablePost(message.sharedId!,userId);
+      if(post) blocks.push("A post shared in this conversation:\n"+formatPostContext(post,userId));
+    } else if(message.sharedType==="profile"){
+      const profile=db.prepare("SELECT username,display_name AS displayName,bio FROM users WHERE id=?").get(message.sharedId!) as {username:string;displayName:string;bio:string}|undefined;
+      if(profile) blocks.push("A profile shared in this conversation: @"+profile.username+" ("+profile.displayName+"). Bio: "+profile.bio.slice(0,400)+".");
+    } else if(message.sharedType==="story"){
+      const story=db.prepare("SELECT content,expires_at AS expiresAt FROM stories WHERE id=?").get(message.sharedId!) as {content:string;expiresAt:string}|undefined;
+      if(story&&story.expiresAt>now()) blocks.push("A story shared in this conversation: "+story.content.slice(0,500));
+    } else if(message.sharedType==="world"){
+      const world=db.prepare("SELECT name,description FROM worlds WHERE id=? AND (owner_id=? OR EXISTS(SELECT 1 FROM world_members WHERE world_id=worlds.id AND user_id=? AND status='active'))").get(message.sharedId!,userId,userId) as {name:string;description:string}|undefined;
+      if(world) blocks.push("A world shared in this conversation: "+world.name+". "+world.description.slice(0,400));
+    }
+  }
+  return blocks.join("\n\n");
+}
+
+const SEARCH_STOP_WORDS=new Set(["find","search","look","lookup","up","show","me","pull","please","can","you","could","would","the","a","an","some","any","for","of","to","with","about","that","where","who","which","is","are","has","have","on","from","by","post","posts","account","accounts","profile","profiles","user","users","person","people","creator","creators","picture","pictures","photo","photos","reel","reels"]);
+function getSearchIntent(message:string):SearchIntent|null {
+  if(!/\b(find|search|look\s*up|show\s+me|pull\s+up|discover)\b/i.test(message)) return null;
+  const posts=/\b(posts?|pictures?|photos?|reels?)\b/i.test(message);
+  const accounts=/\b(accounts?|profiles?|users?|people|person|creators?)\b/i.test(message)||/@[a-z0-9_.]+/i.test(message);
+  if(!posts&&!accounts) return null;
+  const tokens=(message.match(/@[a-z0-9_.]+|[a-z0-9_.'-]{2,}/gi)??[])
+    .filter(token=>!SEARCH_STOP_WORDS.has(token.toLowerCase().replace(/^@/,"")));
+  const query=tokens.slice(-7).join(" ").trim()||message.trim().slice(0,80);
+  return {query,posts,accounts};
+}
+
+function findSocialContent(userId:string,intent:SearchIntent) {
+  const raw=intent.query.replace(/^@/,"").trim();
+  const needle="%"+raw.replace(/[%_]/g,"")+"%";
+  const foundPosts:PostRow[]=[];
+  const foundAccounts:Array<{id:string;username:string;displayName:string;bio:string}>=[];
+  if(intent.posts){
+    const rows=db.prepare(`
+      SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.visibility,p.content,p.created_at AS createdAt,
+        CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
+        CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
+        CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
+        (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likeCount,
+        (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount
+      FROM posts p JOIN users u ON u.id=p.owner_id
+      LEFT JOIN characters ch ON p.actor_type='character' AND ch.id=p.actor_id
+      WHERE (p.visibility='public' OR p.owner_id=? OR (p.visibility='followers' AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=p.owner_id)))
+        AND (p.content LIKE ? OR u.username LIKE ? OR u.display_name LIKE ? OR ch.username LIKE ? OR ch.name LIKE ?)
+      ORDER BY p.created_at DESC LIMIT 20
+    `).all(userId,userId,needle,needle,needle,needle,needle) as PostRow[];
+    for(const row of rows){if(canReadPost(userId,row)){foundPosts.push(row);if(foundPosts.length>=4)break;}}
+  }
+  if(intent.accounts){
+    const accounts=db.prepare("SELECT id,username,display_name AS displayName,bio FROM users WHERE id<>? AND (username LIKE ? OR display_name LIKE ? OR bio LIKE ?) ORDER BY username LIMIT 5")
+      .all(userId,needle,needle,needle) as Array<{id:string;username:string;displayName:string;bio:string}>;
+    foundAccounts.push(...accounts);
+  }
+  return {posts:foundPosts,accounts:foundAccounts};
+}
+
+function performRequestedPostAction(conversationId:string,ownerId:string,characterId:string,text:string) {
+  const latestPost=db.prepare("SELECT shared_id AS postId FROM messages WHERE conversation_id=? AND shared_type='post' ORDER BY created_at DESC LIMIT 1")
+    .get(conversationId) as {postId:string}|undefined;
+  if(!latestPost) return "";
+  const post=loadReadablePost(latestPost.postId,ownerId);
+  if(!post) return "";
+  if(/\b(like|heart)\b.*\b(this|that|it|post)\b|\b(this|that|it)\s+post\s+deserves?\s+a\s+like\b/i.test(text)){
+    db.prepare("INSERT OR IGNORE INTO character_likes (post_id,character_id,created_at) VALUES(?,?,?)").run(post.id,characterId,now());
+    if(post.ownerId!==ownerId){
+      db.prepare("INSERT INTO notifications (id,user_id,actor_type,actor_id,kind,entity_id,message,world_id,created_at) VALUES(?,?,'character',?,'post_like',?,?,?,?)")
+        .run(newId(),post.ownerId,characterId,post.id,"A character liked your post.",post.worldId,now());
+    }
+    return "The character liked the shared post: @"+post.username+" — "+post.content.slice(0,180);
+  }
+  const commentIntent=/\b(comment|reply)\b.*\b(this|that|it|post)\b/i.test(text);
+  if(commentIntent){
+    const said=text.match(/\b(?:saying|with the text|comment:?)\s+["“']?(.+?)["”']?\s*$/i);
+    if(!said?.[1]) return "The user asked for a comment but did not specify what to say. Ask what they would like the character to write; do not publish a comment yet.";
+    const comment=said[1].trim().slice(0,1000);
+    const stamp=now(),commentId=newId();
+    db.transaction(()=>{
+      db.prepare("INSERT INTO comments (id,post_id,owner_id,parent_id,content,created_at,actor_type,actor_id) VALUES(?,?,?,NULL,?,?,'character',?)")
+        .run(commentId,post.id,ownerId,comment,stamp,characterId);
+      if(post.ownerId!==ownerId){
+        db.prepare("INSERT INTO notifications (id,user_id,actor_type,actor_id,kind,entity_id,message,world_id,created_at) VALUES(?,?,'character',?,'post_comment',?,?,?,?)")
+          .run(newId(),post.ownerId,characterId,commentId,"A character commented on your post.",post.worldId,stamp);
+      }
+      if(post.worldId){
+        const eventId=newId();
+        db.prepare("INSERT INTO social_events (id,world_id,actor_type,actor_id,event_type,entity_id,visibility,metadata_json,created_at) VALUES(?,?,'character',?,'comment.created',?,'public','{}',?)")
+          .run(eventId,post.worldId,characterId,commentId,stamp);
+        enqueueJob("social_event",{eventId},"character-comment:"+eventId);
+      }
+    })();
+    return "The character commented on the shared post: "+comment;
+  }
+  return "";
 }
 
 async function generateCharacterReply(conversationId: string, ownerId: string) {
@@ -22,8 +171,8 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
   if (!participant) return;
 
   const recent = db.prepare(
-    "SELECT id,sender_type AS senderType,content,created_at AS createdAt FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 16"
-  ).all(conversationId) as Array<{ id: string; senderType: string; content: string; createdAt: string }>;
+    "SELECT id,sender_type AS senderType,content,shared_type AS sharedType,shared_id AS sharedId,created_at AS createdAt FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 16"
+  ).all(conversationId) as SharedMessage[];
   if (!recent.length || recent[0].senderType !== "user") return;
 
   let worldContext = "";
@@ -48,6 +197,18 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
     }
   }
 
+  const latestUserMessage = recent[0].content;
+  const latestUserMessageId = recent[0].id;
+  const sharedContext = buildSharedContext(conversationId,ownerId,recent);
+  const interactionContext = performRequestedPostAction(conversationId,ownerId,participant.characterId,latestUserMessage);
+  const searchIntent = getSearchIntent(latestUserMessage);
+  const searchResults = searchIntent ? findSocialContent(ownerId,searchIntent) : {posts:[],accounts:[]};
+  const searchContext = searchIntent ? [
+    "The user explicitly asked to find social content on this InstaChat instance.",
+    "Search query: "+searchIntent.query,
+    "Matching posts: "+(searchResults.posts.length?searchResults.posts.map(item=>"POST "+item.id+" by @"+item.username+": "+item.content.slice(0,240)).join("\n"):"No accessible matching posts."),
+    "Matching accounts: "+(searchResults.accounts.length?searchResults.accounts.map(item=>"PROFILE "+item.id+" @"+item.username+" ("+item.displayName+"): "+item.bio.slice(0,140)).join("\n"):"No matching accounts.")
+  ].join("\n") : "";
   const personality = JSON.parse(participant.personality) as { description?: string; traits?: string[] };
   const system = [
     "You are writing the next in-character direct message for a fictional AI character in InstaChat.",
@@ -57,15 +218,19 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
     "Traits: " + (personality.traits || []).join(", "),
     worldContext,
     memoryContext,
-    "Write one natural, concise message (usually 1–3 sentences). Stay consistent with the established personality and prior conversation.",
-    "Do not narrate hidden actions or claim you sent messages, posted content, or performed real-world actions. Do not force every reply to end with a question.",
+    sharedContext ? "SHARED CONTENT CONTEXT — these are actual records available in the conversation. Understand their caption and comments, and discuss the full thread naturally:\n"+sharedContext : "",
+    interactionContext ? "POST ACTION RESULT — this action was executed by the application, so describe it honestly:\n"+interactionContext : "",
+    searchContext ? "VERIFIED SEARCH RESULTS — use only these real matching records. Never invent an account, post, URL or result. The application will attach clickable result cards after your reply:\n"+searchContext : "",
+    "When the user asks about a shared post, answer using its actual caption, author, engagement and comments. You can discuss the tone, compare comments, notice details, explain what people are reacting to, and remember the subject inside this conversation.",
+    "When the user asks to find or search for accounts or posts, use the verified search results above. Say clearly when no match was found; do not imply you searched the wider internet.",
+    "Write one natural, concise message (usually 1–3 sentences). Stay consistent with the established personality and prior conversation. Do not force every reply to end with a question.",
+    "Do not narrate hidden actions or claim you sent messages, posted content, or performed real-world actions unless an application action result above confirms it.",
     "The user understands this is an AI character in a simulated social world. Do not claim to be a real human."
   ].filter(Boolean).join("\n");
 
-  const latestUserMessage = recent[0]?.content ?? "";
-  const history = recent.reverse().map(item => ({
+  const history = recent.slice().reverse().map(item => ({
     role: item.senderType === "character" ? "assistant" as const : "user" as const,
-    content: item.content.slice(0, 2000)
+    content: item.content.slice(0, 2000)+(item.sharedType&&item.sharedId?"\n[Attached "+item.sharedType+" reference: "+item.sharedId+"]":"")
   }));
   try {
     const response = await generateWithAI(ownerId, "chat", [
@@ -74,18 +239,30 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
     ]);
     const content = response.content.trim().slice(0, 1600);
     if (!content) return;
-    const latest = db.prepare("SELECT sender_type AS senderType,created_at AS createdAt FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1")
-      .get(conversationId) as { senderType: string; createdAt: string } | undefined;
-    if (!latest || latest.senderType !== "user") return;
+    const latest = db.prepare("SELECT id,sender_type AS senderType FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1")
+      .get(conversationId) as {id:string;senderType:string}|undefined;
+    if (!latest || latest.senderType !== "user" || latest.id!==latestUserMessageId) return;
 
     const stamp = now();
     const messageId = newId();
+    const attachments:Array<{type:"post"|"profile";id:string;worldId:string|null;visibility:string;preview:string}> = [
+      ...searchResults.posts.map(item=>({type:"post" as const,id:item.id,worldId:item.worldId,visibility:item.visibility,preview:item.content.slice(0,200)})),
+      ...searchResults.accounts.map(item=>({type:"profile" as const,id:item.id,worldId:null,visibility:"public",preview:"@"+item.username+" "+item.displayName}))
+    ];
     db.transaction(() => {
       db.prepare("INSERT INTO messages (id,conversation_id,sender_type,sender_id,content,created_at) VALUES(?,?,'character',?,?,?)")
         .run(messageId, conversationId, participant.characterId, content, stamp);
       db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(stamp, conversationId);
       db.prepare("INSERT INTO social_events (id,world_id,actor_type,actor_id,event_type,entity_id,visibility,metadata_json,created_at) VALUES(?,?,'character',?,'dm.received',?,'private','{}',?)")
         .run(newId(), participant.worldId, participant.characterId, messageId, stamp);
+      attachments.forEach((item,index)=>{
+        const cardId=newId();
+        const cardStamp=new Date(Date.parse(stamp)+index+1).toISOString();
+        db.prepare("INSERT INTO messages (id,conversation_id,sender_type,sender_id,content,shared_type,shared_id,created_at) VALUES(?,?,'character',?,?,?,?,?)")
+          .run(cardId,conversationId,participant.characterId,"Found "+(item.type==="post"?"a post: ":"an account: ")+item.preview,item.type,item.id,cardStamp);
+        db.prepare("INSERT INTO shared_content_references (id,conversation_id,message_id,content_type,content_id,world_id,visibility,created_by_type,created_by_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+          .run(newId(),conversationId,cardId,item.type,item.id,item.worldId,item.visibility,"character",participant.characterId,cardStamp);
+      });
       if (participant.worldId) {
         adjustRelationship({
           worldId:participant.worldId,characterId:participant.characterId,targetId:"user:"+ownerId,
@@ -93,10 +270,18 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
         });
         storeMemory({
           characterId:participant.characterId,worldId:participant.worldId,
-          summary:"The user said: "+latestUserMessage.slice(0,180)+" The character replied: "+content.slice(0,180),
+          summary:"The user said: "+latestUserMessage.slice(0,180)+" The character replied: "+content.slice(0,180)+(sharedContext?" They discussed shared social content.":""),
           memoryType:"private_conversation",sourceType:"private_conversation",sourceId:messageId,
-          importance:.45,emotionalWeight:.2,privacyScope:"conversation",scopeId:conversationId
+          importance:.48,emotionalWeight:.2,privacyScope:"conversation",scopeId:conversationId
         });
+        if(searchResults.posts.length||searchResults.accounts.length){
+          storeMemory({
+            characterId:participant.characterId,worldId:participant.worldId,
+            summary:"I searched InstaChat for '"+(searchIntent?.query??"")+"'. Returned "+searchResults.posts.length+" posts and "+searchResults.accounts.length+" accounts.",
+            memoryType:"social_search",sourceType:"private_conversation",sourceId:messageId,
+            importance:.35,privacyScope:"conversation",scopeId:conversationId
+          });
+        }
       }
     })();
   } catch (error) {
