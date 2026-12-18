@@ -29,6 +29,7 @@ type ProviderOption = { id: string; name: string; supported: boolean; models: Ar
 type Comment = { id: string; parentId: string | null; content: string; createdAt: string; username: string; displayName: string; avatarUrl?: string | null };
 type ShareRecipient = { key: string; type: "conversation" | "character" | "user"; id: string; name: string; avatarUrl?: string | null; subtitle?: string };
 type WorldTransitionState = { mode: "entering" | "leaving"; name: string; characters: Array<{id:string;name:string;username?:string;avatarUrl?:string|null}> };
+type WorldManagerData={id:string;name:string;description:string;scenario:Record<string,unknown>;characters:Array<{id:string;name:string;username:string;bio:string;avatarUrl:string|null;personality:unknown;role:string}>};
 
 type Page = "home" | "search" | "explore" | "worlds" | "messages" | "notifications" | "profile" | "characters" | "settings" | "world" | "groups" | "simulation" | "activities" | "investigations";
 
@@ -71,6 +72,8 @@ export default function App() {
   const [job, setJob] = useState<GenerationJob | null>(null);
   const [jobWorld, setJobWorld] = useState<{ name: string; characters?: Character[] } | null>(null);
   const [worldDetail, setWorldDetail] = useState<World | null>(null);
+  const [worldManager,setWorldManager]=useState<WorldManagerData|null>(null);
+  const [worldManagerBusy,setWorldManagerBusy]=useState(false);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [providerCatalog, setProviderCatalog] = useState<ProviderOption[]>([]);
   const [usage, setUsage] = useState<Array<Record<string, unknown>>>([]);
@@ -179,6 +182,69 @@ export default function App() {
     setPosts(feed.posts); setStories(storyData.stories); setWorlds(worldData.worlds);
     setCharacters(characterData.characters); setConversations(conversationsData.conversations);
   }, []);
+
+  async function openWorldManager(world:{id:string;name:string}) {
+    try {
+      const result=await api<{world:WorldManagerData;characters:WorldManagerData["characters"]}>("/worlds/"+world.id);
+      setWorldManager({...result.world,characters:result.characters});
+    } catch(error) { notify(error instanceof Error?error.message:"Could not open world settings."); }
+  }
+  async function refreshManagedWorld(id:string) {
+    const result=await api<{world:WorldManagerData;characters:WorldManagerData["characters"]}>("/worlds/"+id);
+    setWorldManager({...result.world,characters:result.characters});
+    await loadSocial();
+  }
+  async function updateManagedWorld(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();if(!worldManager)return;
+    const form=new FormData(event.currentTarget);setWorldManagerBusy(true);
+    try {
+      await api("/worlds/"+worldManager.id,{method:"PATCH",body:{
+        name:String(form.get("name")||""),description:String(form.get("description")||""),
+        setting:String(form.get("setting")||""),genre:String(form.get("genre")||""),timePeriod:String(form.get("timePeriod")||"")
+      }});
+      await refreshManagedWorld(worldManager.id);notify("World details updated.");
+    } catch(error) { notify(error instanceof Error?error.message:"Could not update world."); }
+    finally {setWorldManagerBusy(false);}
+  }
+  async function resetManagedWorld() {
+    if(!worldManager)return;setWorldManagerBusy(true);
+    try {
+      const cast=worldManager.characters.slice(0,12).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl}));
+      setWorldTransition({mode:"leaving",name:worldManager.name,characters:cast});
+      await post("/worlds/"+worldManager.id+"/reset",{});
+      setActiveWorldId(worldManager.id);setWorldDetail(null);
+      await refreshManagedWorld(worldManager.id);
+      setWorldTransition(null);notify("World restarted from its original generation. Godfather has been reintroduced.");
+    } catch(error) {setWorldTransition(null);notify(error instanceof Error?error.message:"Could not restart this world.");}
+    finally {setWorldManagerBusy(false);}
+  }
+  async function deleteManagedWorld() {
+    if(!worldManager)return;const id=worldManager.id;setWorldManagerBusy(true);
+    try {
+      await api("/worlds/"+id,{method:"DELETE"});
+      if(activeWorldId===id){setActiveWorldId(null);setActiveWorldCast([]);setWorldDetail(null);}
+      setWorldManager(null);await loadSocial();notify("World deleted.");
+    } catch(error) {notify(error instanceof Error?error.message:"Could not delete world.");}
+    finally {setWorldManagerBusy(false);}
+  }
+  async function removeManagedCharacter(id:string) {
+    if(!worldManager)return;setWorldManagerBusy(true);
+    try {await api("/worlds/"+worldManager.id+"/characters/"+id,{method:"DELETE"});await refreshManagedWorld(worldManager.id);notify("Character removed from this world.");}
+    catch(error) {notify(error instanceof Error?error.message:"Could not remove character.");}
+    finally {setWorldManagerBusy(false);}
+  }
+  async function addManagedCharacter(id:string) {
+    if(!worldManager)return;setWorldManagerBusy(true);
+    try {await post("/worlds/"+worldManager.id+"/characters",{characterId:id});await refreshManagedWorld(worldManager.id);notify("Character added to the world.");}
+    catch(error) {notify(error instanceof Error?error.message:"Could not add character.");}
+    finally {setWorldManagerBusy(false);}
+  }
+  async function generateManagedCharacter(prompt:string) {
+    if(!worldManager)return;setWorldManagerBusy(true);
+    try {await post("/worlds/"+worldManager.id+"/characters/generate",{prompt});await refreshManagedWorld(worldManager.id);notify("New character generated and added to the world.");}
+    catch(error) {notify(error instanceof Error?error.message:"Could not generate character.");}
+    finally {setWorldManagerBusy(false);}
+  }
 
   useEffect(() => {
     let alive = true;
