@@ -17,7 +17,7 @@ type PostItem = {
   username: string; displayName: string; avatarUrl: string | null;
   likeCount: number; commentCount: number; liked: number; saved: number; hacked?: number | boolean;
 };
-type Story = { id: string; content: string; background: string; username: string; displayName: string; avatarUrl: string | null; createdAt: string };
+type Story = { id: string; ownerId?:string; content: string; background: string; username: string; displayName: string; avatarUrl: string | null; createdAt: string };
 type World = { id: string; name: string; description: string; dayNumber: number; currentDate: string; currentTime: string; paused: number; characterCount: number };
 type Character = { id: string; name: string; username: string; bio: string; avatarUrl: string | null; kind: string; personality: { description?: string; traits?: string[] }; worldCount: number };
 type Task = { id: string; label: string; weight: number; status: "pending" | "running" | "completed" | "failed"; progress: number; error?: string };
@@ -93,6 +93,9 @@ export default function App() {
   const [openedPostId, setOpenedPostId] = useState<string | null>(null);
   const [openedProfileId, setOpenedProfileId] = useState<string | null>(null);
   const [followerList, setFollowerList] = useState<{userId:string;kind:"followers"|"following"}|null>(null);
+  const [postAnalytics,setPostAnalytics]=useState<{postId:string;tab:"likes"|"views"}|null>(null);
+  const [storyAnalyticsId,setStoryAnalyticsId]=useState<string|null>(null);
+  const [showProfileInsights,setShowProfileInsights]=useState(false);
   const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressed = useRef(false);
@@ -101,6 +104,8 @@ export default function App() {
     setToast(message);
     window.setTimeout(() => setToast(""), 3200);
   }, []);
+  function openPostAnalytics(postId:string,tab:"likes"|"views"){setPostAnalytics({postId,tab});}
+
 
   async function enterWorld(world:{id:string;name:string}) {
     setWorldTransition({mode:"entering",name:world.name,characters:characters.slice(0,10).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl}))});
@@ -653,7 +658,7 @@ export default function App() {
         setCommentDraft={setCommentDraft} submitComment={submitComment} setStoryIndex={setStoryIndex}
         setShowStoryForm={setShowStoryForm} activeWorld={worlds.find(w => w.id === activeWorldId) ?? null} worlds={worlds}
         setActiveWorldId={setActiveWorldId} updateClock={updateWorldClock} job={job} jobWorld={jobWorld}
-        onCreateWorld={()=>setShowCreateWorld(true)} onViewWorlds={()=>setPage("worlds")} onEnterWorld={enterWorld} onExitWorld={exitWorld} onResumeWorld={loadJob} />}
+        onCreateWorld={()=>setShowCreateWorld(true)} onViewWorlds={()=>setPage("worlds")} onEnterWorld={enterWorld} onExitWorld={exitWorld} onResumeWorld={loadJob} onPostAnalytics={openPostAnalytics} />}
       {page === "worlds" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={world=>void enterWorld(world)} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld}
         onRetry={async () => {
           if (!job) return;
@@ -672,7 +677,7 @@ export default function App() {
       {page === "search" && <SearchPage value={search} setValue={setSearch} onSearch={searchNow} results={searchResults} onMessage={startConversation} onFollow={toggleFollow} onOpenPost={openPost} onOpenProfile={id => setOpenedProfileId(id)} />}
       {page === "explore" && <ExplorePage onSearch={() => setPage("search")} onWorlds={() => setPage("worlds")} onCharacters={() => setPage("characters")} />}
       {page === "notifications" && <NotificationsPage onOpen={openNotification} notify={notify} />}
-      {page === "profile" && <ProfilePage user={user} posts={posts} onEdit={() => setShowProfileEditor(true)} onOpenPost={openPost} onOpenList={kind=>setFollowerList({userId:user.id,kind})} />}
+      {page === "profile" && <ProfilePage user={user} posts={posts} onEdit={() => setShowProfileEditor(true)} onOpenPost={openPost} onOpenList={kind=>setFollowerList({userId:user.id,kind})} onInsights={()=>setShowProfileInsights(true)} />}
       {page === "settings" && <SettingsPage providers={providers} catalog={providerCatalog} usage={usage}
         onSaved={async () => {
           const [p, u] = await Promise.all([api<{ providers: Provider[] }>("/settings/ai/providers"), api<{ usage: Array<Record<string, unknown>> }>("/settings/ai/usage")]);
@@ -744,7 +749,8 @@ export default function App() {
 
     {storyIndex !== null && stories[storyIndex] && <StoryViewer story={stories[storyIndex]} onClose={() => setStoryIndex(null)}
       onPrevious={() => setStoryIndex(Math.max(0, storyIndex - 1))} onNext={() => setStoryIndex(storyIndex >= stories.length - 1 ? null : storyIndex + 1)}
-      onReact={async reaction=>{try{await post("/stories/"+stories[storyIndex].id+"/react",{reaction});notify("Story reaction sent.");}catch(err){notify(err instanceof Error?err.message:"Could not react to story.");}}} />}
+      onReact={async reaction=>{try{await post("/stories/"+stories[storyIndex].id+"/react",{reaction});notify("Story reaction sent.");}catch(err){notify(err instanceof Error?err.message:"Could not react to story.");}}}
+      onAnalytics={stories[storyIndex].ownerId===user.id?()=>setStoryAnalyticsId(stories[storyIndex].id):undefined} />}
 
     {showAccountSwitcher && <Modal title="Your world profile" onClose={() => setShowAccountSwitcher(false)}>
       <div className="account-row"><Avatar src={user.avatar_url} name={user.display_name} /><div><strong>{user.display_name}</strong><span>@{user.username}</span></div><CheckCircle2 className="brand-icon" size={18} /></div>
@@ -752,6 +758,10 @@ export default function App() {
       <p className="form-hint">Each world has its own name, username, bio and optional profile image. Your profiles stay separate between worlds.</p>
     </Modal>}
     {openedPostId && <PostDetailModal postId={openedPostId} onClose={closePostDetail} onShare={sharePost} notify={notify} />}
+    {postAnalytics&&<PostAnalyticsModal postId={postAnalytics.postId} tab={postAnalytics.tab} onTab={tab=>setPostAnalytics(current=>current?{...current,tab}:current)} onClose={()=>setPostAnalytics(null)}/>}
+    {storyAnalyticsId&&<StoryAnalyticsModal storyId={storyAnalyticsId} onClose={()=>setStoryAnalyticsId(null)}/>}
+    {showProfileInsights&&<ProfileInsightsModal userId={user.id} onClose={()=>setShowProfileInsights(false)}/>}
+
     {openedProfileId && <ProfileDetailModal userId={openedProfileId} onClose={() => setOpenedProfileId(null)} onOpenPost={id => { setOpenedProfileId(null); openPost(id); }} onMessage={startUserConversation} />}
     {followerList && <FollowerListModal userId={followerList.userId} kind={followerList.kind} onClose={()=>setFollowerList(null)} onOpenProfile={id=>{setFollowerList(null);setOpenedProfileId(id);}} onFollow={toggleFollow} />}
     <AnimatePresence>{worldTransition && <WorldTransition transition={worldTransition} />}</AnimatePresence>
