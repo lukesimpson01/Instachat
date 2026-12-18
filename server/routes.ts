@@ -390,6 +390,8 @@ router.post("/worlds", (req, res) => {
     setting: z.string().max(160).optional(),
     genre: z.string().max(100).optional(),
     timePeriod: z.string().max(100).optional(),
+    selectedCharacterIds: z.array(z.string().min(1)).max(40).optional(),
+    requestedCharacterNames: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
     playerPersona: z.object({
       name: z.string().max(80).optional(),
       personality: z.string().max(500).optional(),
@@ -408,6 +410,7 @@ router.post("/worlds", (req, res) => {
   const scenario = {
     setting: parsed.data.setting ?? "", genre: parsed.data.genre ?? "",
     timePeriod: parsed.data.timePeriod ?? "", playerPersona: parsed.data.playerPersona ?? {},
+    selectedCharacterIds: parsed.data.selectedCharacterIds ?? [], requestedCharacterNames: parsed.data.requestedCharacterNames ?? [],
     rules: [], socialNorms: [], startingSituation: parsed.data.description
   };
   db.prepare('INSERT INTO worlds (id,owner_id,name,description,scenario_json,"current_date","current_time",day_number,paused,time_scale,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
