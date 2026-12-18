@@ -6,7 +6,10 @@ import { decryptSecret, encryptSecret, maskSecret } from "./security.js";
 
 export type ProviderId = "deepseek" | "openai" | "custom";
 export type ModelTask = "chat" | "social_decision" | "comment" | "post" | "story" | "memory" | "world_generation" | "character_research" | "personality_generation" | "relationship_reasoning" | "image_verification" | "structured_output";
-export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
+export type ChatContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string; detail?: "low" | "high" | "auto" } };
+export type ChatMessage = { role: "system" | "user" | "assistant"; content: string | ChatContentPart[] };
 export type ProviderInput = { providerId: ProviderId; label?: string; apiKey: string; baseUrl?: string; model: string; makeDefault?: boolean };
 type ProviderConfig = { id: string; providerId: ProviderId; apiKey: string; baseUrl: string; model: string; routingModel?: boolean };
 
@@ -51,7 +54,12 @@ function chatUrl(config: ProviderConfig): string {
   if (config.providerId === "deepseek") return config.baseUrl.replace(/\/$/, "") + "/chat/completions";
   return config.baseUrl.replace(/\/$/, "") + (config.baseUrl.endsWith("/v1") ? "/chat/completions" : "/v1/chat/completions");
 }
-function modelForTask(config: ProviderConfig, task: ModelTask): string {
+function modelForTask(config: ProviderConfig, task: ModelTask, requiresVision = false): string {
+  // DeepSeek Pro is text-only. Keep the chosen provider/task route, but switch to
+  // the vision-capable Flash model whenever an actual image is attached.
+  if (requiresVision && config.providerId === "deepseek") {
+    return process.env.DEEPSEEK_FLASH_MODEL || "deepseek-flash";
+  }
   if(config.routingModel) return config.model;
   if (config.providerId !== "deepseek") return config.model;
   if (ROUTE_TO_PRO.has(task)) return process.env.DEEPSEEK_PRO_MODEL || "deepseek-v4-pro";
@@ -87,8 +95,8 @@ async function resolveConfig(userId: string, task: ModelTask): Promise<ProviderC
   throw new ProviderError("No AI provider is configured. Add a provider in Settings → AI & API or configure the server's DeepSeek environment fallback.","PROVIDER_NOT_CONFIGURED");
 }
 
-async function requestCompletion(config: ProviderConfig, task: ModelTask, messages: ChatMessage[], jsonMode = false) {
-  const model = modelForTask(config, task);
+async function requestCompletion(config: ProviderConfig, task: ModelTask, messages: ChatMessage[], jsonMode = false, requiresVision = false) {
+  const model = modelForTask(config, task, requiresVision);
   const started = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 60000);
@@ -122,7 +130,10 @@ async function requestCompletion(config: ProviderConfig, task: ModelTask, messag
 }
 export async function generateWithAI(userId: string, task: ModelTask, messages: ChatMessage[], jsonMode = false) {
   const config = await resolveConfig(userId, task);
-  const result = await requestCompletion(config, task, messages, jsonMode);
+  const requiresVision = messages.some(message =>
+    Array.isArray(message.content) && message.content.some(part => part.type === "image_url")
+  );
+  const result = await requestCompletion(config, task, messages, jsonMode, requiresVision);
   db.prepare("INSERT INTO ai_usage_logs (id,user_id,provider_id,model,task,input_tokens,output_tokens,duration_ms,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
     .run(newId(), userId, config.providerId, result.model, task, result.inputTokens, result.outputTokens, result.durationMs, "success", now());
   return { ...result, providerId: config.providerId };

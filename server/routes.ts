@@ -196,14 +196,15 @@ router.get("/posts/:id/views",(req,res)=>{
 router.post("/posts", (req, res) => {
   const userId = authenticatedId(req);
   const parsed = z.object({
-    content: z.string().trim().min(1).max(400),
+    content: z.string().trim().max(400).optional().default(""),
     worldId: z.string().optional().nullable(),
     visibility: z.enum(["public", "followers", "private"]).default("public"),
     mediaKind:z.enum(["none","upload","prompt"]).default("none"),
     imagePrompt:z.string().trim().max(1200).optional()
   }).safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Posts must contain between 1 and 400 characters." });
-  if(parsed.data.mediaKind==="prompt"&&!parsed.data.imagePrompt?.trim()) return res.status(400).json({error:"Add text describing the mock image."});
+  if (!parsed.success) return res.status(400).json({ error: "Post captions can contain up to 400 characters." });
+  if(!parsed.data.content.trim()&&parsed.data.mediaKind==="none") return res.status(400).json({error:"Write a caption or attach an image before posting."});
+  if(parsed.data.mediaKind==="prompt"&&!parsed.data.imagePrompt?.trim()) return res.status(400).json({error:"Add a description for the mock visual attachment."});
   if (parsed.data.worldId) {
     if(!isWorldMember(parsed.data.worldId,userId)) return res.status(404).json({error:"World not found."});
   }
@@ -289,8 +290,14 @@ router.get("/stories/:id/analytics",(req,res)=>{
 
 router.get("/stories", (req, res) => {
   const userId = authenticatedId(req);
-  const stories = db.prepare("SELECT s.id,s.owner_id AS ownerId,s.world_id AS worldId,s.content,s.background,s.created_at AS createdAt,s.expires_at AS expiresAt,COALESCE(wp.username,u.username) AS username,COALESCE(wp.display_name,u.display_name) AS displayName,COALESCE(wp.avatar_url,u.avatar_url) AS avatarUrl FROM stories s JOIN users u ON u.id=s.owner_id LEFT JOIN world_profiles wp ON wp.world_id=s.world_id AND wp.user_id=s.owner_id WHERE s.expires_at>? AND (s.audience='public' OR s.owner_id=? OR (s.audience='followers' AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=s.owner_id))) AND (s.world_id IS NULL OR EXISTS(SELECT 1 FROM worlds w WHERE w.id=s.world_id AND w.owner_id=?) OR EXISTS(SELECT 1 FROM world_members wm WHERE wm.world_id=s.world_id AND wm.user_id=? AND wm.status='active')) ORDER BY s.created_at DESC")
-    .all(now(),userId,userId,userId,userId);
+  const storyRows = db.prepare("SELECT s.id,s.owner_id AS ownerId,s.world_id AS worldId,s.content,s.background,s.created_at AS createdAt,s.expires_at AS expiresAt,COALESCE(wp.username,u.username) AS username,COALESCE(wp.display_name,u.display_name) AS displayName,COALESCE(wp.avatar_url,u.avatar_url) AS avatarUrl FROM stories s JOIN users u ON u.id=s.owner_id LEFT JOIN world_profiles wp ON wp.world_id=s.world_id AND wp.user_id=s.owner_id WHERE s.expires_at>? AND (s.audience='public' OR s.owner_id=? OR (s.audience='followers' AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=s.owner_id))) AND (s.world_id IS NULL OR EXISTS(SELECT 1 FROM worlds w WHERE w.id=s.world_id AND w.owner_id=?) OR EXISTS(SELECT 1 FROM world_members wm WHERE wm.world_id=s.world_id AND wm.user_id=? AND wm.status='active')) ORDER BY s.created_at DESC")
+    .all(now(),userId,userId,userId,userId) as Array<{id:string;ownerId:string;worldId:string|null;content:string;background:string;createdAt:string;expiresAt:string;username:string;displayName:string;avatarUrl:string|null}>;
+  const stories=storyRows.map(story=>{
+    const replyTargets=story.worldId
+      ? db.prepare("SELECT c.id,c.name,c.username FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,c.name").all(story.worldId)
+      : db.prepare("SELECT id,name,username FROM characters WHERE owner_id=? ORDER BY name").all(userId);
+    return {...story,replyTargets};
+  });
   res.json({ stories });
 });
 
@@ -322,10 +329,50 @@ router.post("/stories/:id/react",(req,res)=>{
   if(!parsed.success) return res.status(400).json({error:"Choose a supported reaction."});
   const story=db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId,audience,expires_at AS expiresAt FROM stories WHERE id=?").get(req.params.id) as {id:string;ownerId:string;worldId:string|null;audience:string;expiresAt:string}|undefined;
   if(!story||story.expiresAt<=now()||(story.audience==="private"&&story.ownerId!==userId)||(story.audience==="followers"&&story.ownerId!==userId&&!db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(userId,story.ownerId))||(story.worldId&&!isWorldMember(story.worldId,userId))) return res.status(404).json({error:"Story not found."});
-  db.prepare("INSERT OR REPLACE INTO story_reactions (story_id,actor_type,actor_id,reaction,created_at) VALUES(?,'user',?,?,?)").run(story.id,userId,parsed.data.reaction,now());
-  if(story.ownerId!==userId) db.prepare("INSERT INTO notifications (id,user_id,actor_type,actor_id,kind,entity_id,message,world_id,created_at) VALUES(?,?,'user',?,'story_reaction',?,?,?,?)")
-    .run(newId(),story.ownerId,userId,story.id,"Someone reacted to your story.",story.worldId,now());
-  res.json({reacted:true,reaction:parsed.data.reaction});
+  const existing=db.prepare("SELECT reaction FROM story_reactions WHERE story_id=? AND actor_type='user' AND actor_id=?").get(story.id,userId) as {reaction:string}|undefined;
+  const reacted=existing?.reaction!==parsed.data.reaction;
+  if(!reacted) {
+    db.prepare("DELETE FROM story_reactions WHERE story_id=? AND actor_type='user' AND actor_id=?").run(story.id,userId);
+  } else {
+    db.prepare("INSERT OR REPLACE INTO story_reactions (story_id,actor_type,actor_id,reaction,created_at) VALUES(?,'user',?,?,?)").run(story.id,userId,parsed.data.reaction,now());
+    if(story.ownerId!==userId) db.prepare("INSERT INTO notifications (id,user_id,actor_type,actor_id,kind,entity_id,message,world_id,created_at) VALUES(?,?,'user',?,'story_reaction',?,?,?,?)")
+      .run(newId(),story.ownerId,userId,story.id,"Someone reacted to your story.",story.worldId,now());
+  }
+  res.json({reacted,reaction:reacted?parsed.data.reaction:null});
+});
+
+router.post("/stories/:id/reply",(req,res)=>{
+  const userId=authenticatedId(req);
+  const parsed=z.object({content:z.string().trim().min(1).max(1000),characterId:z.string().min(1).max(80)}).safeParse(req.body);
+  if(!parsed.success) return res.status(400).json({error:"Choose a character and write a reply of up to 1,000 characters."});
+  const story=db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId,audience,expires_at AS expiresAt FROM stories WHERE id=?").get(req.params.id) as {id:string;ownerId:string;worldId:string|null;audience:string;expiresAt:string}|undefined;
+  if(!story||story.expiresAt<=now()||(story.audience==="private"&&story.ownerId!==userId)||(story.audience==="followers"&&story.ownerId!==userId&&!db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(userId,story.ownerId))||(story.worldId&&!isWorldMember(story.worldId,userId))) return res.status(404).json({error:"Story not found."});
+  const target=story.worldId
+    ? db.prepare("SELECT c.id,c.name,c.username FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? AND c.id=?").get(story.worldId,parsed.data.characterId) as {id:string;name:string;username:string}|undefined
+    : db.prepare("SELECT id,name,username FROM characters WHERE id=? AND owner_id=?").get(parsed.data.characterId,userId) as {id:string;name:string;username:string}|undefined;
+  if(!target) return res.status(404).json({error:"That character is not available to reply to this story."});
+  const existing=db.prepare(`SELECT c.id FROM conversations c
+    JOIN conversation_members me ON me.conversation_id=c.id AND me.actor_type='user' AND me.actor_id=?
+    JOIN conversation_members ch ON ch.conversation_id=c.id AND ch.actor_type='character' AND ch.actor_id=?
+    WHERE c.kind='direct' AND c.world_id IS ? LIMIT 1`)
+    .get(userId,target.id,story.worldId) as {id:string}|undefined;
+  const conversationId=existing?.id??newId();
+  const messageId=newId(),stamp=now();
+  db.transaction(()=>{
+    if(!existing){
+      db.prepare("INSERT INTO conversations (id,world_id,title,kind,created_at,updated_at) VALUES(?,?,?,'direct',?,?)")
+        .run(conversationId,story.worldId,"Reply to @"+target.username,stamp,stamp);
+      db.prepare("INSERT INTO conversation_members (conversation_id,actor_type,actor_id,joined_at) VALUES(?,'user',?,?)")
+        .run(conversationId,userId,stamp);
+      db.prepare("INSERT INTO conversation_members (conversation_id,actor_type,actor_id,joined_at) VALUES(?,'character',?,?)")
+        .run(conversationId,target.id,stamp);
+    }
+    db.prepare("INSERT INTO messages (id,conversation_id,sender_type,sender_id,content,shared_type,shared_id,created_at) VALUES(?,?,'user',?,?,'story',?,?)")
+      .run(messageId,conversationId,userId,parsed.data.content,story.id,stamp);
+    db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(stamp,conversationId);
+  })();
+  enqueueCharacterReply(conversationId,userId);
+  res.status(201).json({conversationId,messageId,character:{id:target.id,name:target.name,username:target.username}});
 });
 
 router.get("/stories/:id/analytics",(req,res)=>{

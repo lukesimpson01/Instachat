@@ -131,6 +131,10 @@ try {
   const imagePost = await call("/api/posts", {
     method: "POST", body: { content: "A post with a real uploaded image.", mediaKind: "upload" }
   });
+  const mediaOnlyPost = await call("/api/posts", {
+    method: "POST", body: { content: "", mediaKind: "upload" }
+  });
+  if (!mediaOnlyPost.id) throw new Error("A media-only post was rejected without a caption.");
   const imageAsset = await call("/api/assets/upload", { method: "POST", body: {
     mimeType: "image/png", dataBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S3sAAAAASUVORK5CYII=",
     targetType: "post", targetId: imagePost.id, attribution: "CI post image"
@@ -139,9 +143,21 @@ try {
   if (imagePostDetail.post?.mediaKind !== "upload" || !imagePostDetail.post?.mediaUrl || imageAsset.assetType !== "post_image") {
     throw new Error("A real image attachment was not persisted on its post.");
   }
+  await call("/api/assets/upload", { method: "POST", body: {
+    mimeType: "image/png", dataBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S3sAAAAASUVORK5CYII=",
+    targetType: "post", targetId: mediaOnlyPost.id, attribution: "CI media-only image"
+  }});
+  const mediaOnlyDetail = await call("/api/posts/" + mediaOnlyPost.id);
+  if (mediaOnlyDetail.post?.content !== "" || mediaOnlyDetail.post?.mediaKind !== "upload" || !mediaOnlyDetail.post?.mediaUrl) {
+    throw new Error("A media-only post did not keep its uploaded image.");
+  }
   const mockImagePost = await call("/api/posts", {
     method: "POST", body: { content: "A mock image post.", mediaKind: "prompt", imagePrompt: "A candid photo of a harbour at blue hour." }
   });
+  const mockVisualOnlyPost = await call("/api/posts", {
+    method: "POST", body: { content: "", mediaKind: "prompt", imagePrompt: "A red bicycle leaning against a brick wall in afternoon light." }
+  });
+  if (!mockVisualOnlyPost.id) throw new Error("A mock-visual-only post was rejected without a caption.");
   const mockImageDetail = await call("/api/posts/" + mockImagePost.id);
   if (mockImageDetail.post?.mediaKind !== "prompt" || !mockImageDetail.post?.imagePrompt?.includes("harbour")) {
     throw new Error("A text-described mock image attachment was not persisted.");
@@ -160,6 +176,10 @@ try {
   await call("/api/stories/" + story.id + "/view", { method: "POST", body: {} });
   const storyReaction = await call("/api/stories/" + story.id + "/react", { method: "POST", body: { reaction: "like" } });
   if (!storyReaction.reacted) throw new Error("Story reaction did not persist.");
+  const storyUnlike = await call("/api/stories/" + story.id + "/react", { method: "POST", body: { reaction: "like" } });
+  if (storyUnlike.reacted) throw new Error("Tapping a story Like twice did not remove the reaction.");
+  const storyLikeAgain = await call("/api/stories/" + story.id + "/react", { method: "POST", body: { reaction: "like" } });
+  if (!storyLikeAgain.reacted) throw new Error("A removed story Like could not be added again.");
   const storyAnalytics = await call("/api/stories/" + story.id + "/analytics");
   if (!storyAnalytics.views?.some(item => item.viewerType === "user" && item.id === me.user.id) ||
       !storyAnalytics.reactions?.some(item => item.username === username)) {
@@ -232,6 +252,18 @@ try {
   }});
   await call("/api/worlds/" + world.worldId + "/characters", { method: "POST", body: { characterId: c1.id } });
   await call("/api/worlds/" + world.worldId + "/characters", { method: "POST", body: { characterId: c2.id } });
+  const personalStory = await call("/api/stories", { method: "POST", body: { content: "A story for the character reply test." } });
+  const storyFeed = await call("/api/stories");
+  const storyTargets = storyFeed.stories?.find(item => item.id === personalStory.id)?.replyTargets ?? [];
+  if (!storyTargets.some(item => item.id === c1.id)) throw new Error("Stories did not expose the user's available character reply targets.");
+  const storyReply = await call("/api/stories/" + personalStory.id + "/reply", {
+    method: "POST", body: { content: "That looks like a great day.", characterId: c1.id }
+  });
+  if (!storyReply.conversationId || !storyReply.messageId) throw new Error("Story reply did not create a character conversation.");
+  const replyMessages = await call("/api/conversations/" + storyReply.conversationId + "/messages");
+  if (!replyMessages.messages?.some(item => item.id === storyReply.messageId && item.sharedType === "story" && item.sharedId === personalStory.id)) {
+    throw new Error("Story reply was not persisted with its story context.");
+  }
 
   const firstEntry = await call("/api/world-session/enter", {
     method: "POST", body: { worldId: world.worldId }

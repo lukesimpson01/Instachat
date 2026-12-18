@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { readFile } from "node:fs/promises";
+import { basename, resolve, sep } from "node:path";
 import { db, newId, now } from "./db.js";
-import { generateWithAI, ProviderError } from "./ai.js";
+import { generateWithAI, ProviderError, type ChatContentPart } from "./ai.js";
 import { storeMemory } from "./memory.js";
 import { adjustRelationship } from "./relationships.js";
 import { awardExperience } from "./progression.js";
@@ -27,6 +29,59 @@ type CharacterRow={
 
 function wordSet(text:string) {
   return new Set((text.toLowerCase().match(/[a-z0-9']{3,}/g)??[]).slice(0,100));
+}
+
+async function readPostImageDataUrl(mediaUrl:string|null|undefined):Promise<string|null> {
+  if(!mediaUrl) return null;
+  const urlPath=mediaUrl.split(/[?#]/,1)[0];
+  if(!urlPath.startsWith("/uploads/")) return null;
+  const filename=basename(urlPath);
+  if(!filename || !/\.(?:jpe?g|png|webp)$/i.test(filename)) return null;
+  const root=resolve(process.env.UPLOAD_DIR??"./uploads");
+  const imagePath=resolve(root,filename);
+  if(!imagePath.startsWith(root+sep)) return null;
+  const bytes=await readFile(imagePath);
+  if(bytes.length<16 || bytes.length>2*1024*1024) return null;
+  const extension=filename.toLowerCase().split(".").pop();
+  const mime=extension==="jpg"||extension==="jpeg"?"image/jpeg":extension==="png"?"image/png":"image/webp";
+  return "data:"+mime+";base64,"+bytes.toString("base64");
+}
+
+export function buildSocialDecisionContent(input:{
+  event:Record<string,unknown>;
+  attentionScore:number;
+  relationshipWithAuthor:number|null;
+  muted:boolean;
+  imageDataUrl?:string|null;
+  mockImagePrompt?:string|null;
+  imageUnavailable?:boolean;
+}):ChatContentPart[] {
+  const safeEvent={...input.event};
+  // Keep media out of the caption/event JSON. Attach it explicitly below so the
+  // model can distinguish the post text from the actual or simulated visual.
+  for(const key of ["mediaUrl","imagePrompt","postMediaUrl","postImagePrompt"]) delete safeEvent[key];
+  const parts:ChatContentPart[]=[{
+    type:"text",
+    text:JSON.stringify({
+      event:safeEvent,
+      attentionScore:input.attentionScore,
+      relationshipWithAuthor:input.relationshipWithAuthor,
+      muted:input.muted
+    })
+  }];
+  if(input.mockImagePrompt?.trim()) {
+    parts.push({
+      type:"text",
+      text:"VISUAL ATTACHMENT — SIMULATED MOCK IMAGE (NOT THE CAPTION): The imagined picture shows: "+input.mockImagePrompt.trim().slice(0,1200)+". Treat this as the visual scene attached to the post. Interpret its subject, setting, objects, actions, composition and mood as visual context, separately from the author's caption. Respond naturally to what the described picture depicts; do not call it a prompt or claim to have inspected real pixels."
+    });
+  }
+  if(input.imageDataUrl) {
+    parts.push({type:"text",text:"REAL IMAGE ATTACHMENT: The original photo is attached next. Inspect the image itself and base visual observations on the actual pixels, not just the caption."});
+    parts.push({type:"image_url",image_url:{url:input.imageDataUrl,detail:"high"}});
+  } else if(input.imageUnavailable) {
+    parts.push({type:"text",text:"IMAGE ATTACHMENT NOTICE: This post references an uploaded image, but the original file could not be loaded. Do not invent visual details or claim to have seen it."});
+  }
+  return parts;
 }
 
 function attentionScore(input:{
@@ -59,11 +114,11 @@ function getVisibleEvent(event:SocialEvent,worldOwnerId:string) {
     return {type:"post" as const,id:post.id,ownerId:post.ownerId,content:post.content,mediaUrl:post.mediaUrl,imagePrompt:post.imagePrompt,visibility:post.visibility,actorType:post.actorType,actorId:post.actorId??post.ownerId,viral};
   }
   if(event.eventType==="comment.created") {
-    const comment=db.prepare("SELECT c.id,c.post_id AS postId,c.owner_id AS ownerId,c.parent_id AS parentId,c.actor_type AS actorType,c.actor_id AS actorId,c.content,p.content AS postContent,p.owner_id AS postOwner,p.actor_type AS postActorType,p.actor_id AS postActorId,p.visibility,pc.actor_type AS parentActorType,pc.actor_id AS parentActorId FROM comments c JOIN posts p ON p.id=c.post_id LEFT JOIN comments pc ON pc.id=c.parent_id WHERE c.id=?")
-      .get(event.entityId) as {id:string;postId:string;ownerId:string;parentId:string|null;actorType:string;actorId:string|null;content:string;postContent:string;postOwner:string;postActorType:string;postActorId:string|null;visibility:string;parentActorType:string|null;parentActorId:string|null}|undefined;
+    const comment=db.prepare("SELECT c.id,c.post_id AS postId,c.owner_id AS ownerId,c.parent_id AS parentId,c.actor_type AS actorType,c.actor_id AS actorId,c.content,p.content AS postContent,p.owner_id AS postOwner,p.actor_type AS postActorType,p.actor_id AS postActorId,p.visibility,p.media_url AS postMediaUrl,p.image_prompt AS postImagePrompt,pc.actor_type AS parentActorType,pc.actor_id AS parentActorId FROM comments c JOIN posts p ON p.id=c.post_id LEFT JOIN comments pc ON pc.id=c.parent_id WHERE c.id=?")
+      .get(event.entityId) as {id:string;postId:string;ownerId:string;parentId:string|null;actorType:string;actorId:string|null;content:string;postContent:string;postOwner:string;postActorType:string;postActorId:string|null;visibility:string;postMediaUrl:string|null;postImagePrompt:string|null;parentActorType:string|null;parentActorId:string|null}|undefined;
     if(!comment||comment.visibility==="private") return null;
     if(comment.visibility==="followers"&&!db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(worldOwnerId,comment.postOwner)) return null;
-    return {type:"comment" as const,id:comment.id,postId:comment.postId,ownerId:comment.ownerId,postOwner:comment.postOwner,parentId:comment.parentId,parentActorType:comment.parentActorType,parentActorId:comment.parentActorId,postActorType:comment.postActorType,postActorId:comment.postActorId,visibility:comment.visibility,actorType:comment.actorType,actorId:comment.actorId??comment.ownerId,content:comment.content,postContent:comment.postContent};
+    return {type:"comment" as const,id:comment.id,postId:comment.postId,ownerId:comment.ownerId,postOwner:comment.postOwner,parentId:comment.parentId,parentActorType:comment.parentActorType,parentActorId:comment.parentActorId,postActorType:comment.postActorType,postActorId:comment.postActorId,visibility:comment.visibility,actorType:comment.actorType,actorId:comment.actorId??comment.ownerId,content:comment.content,postContent:comment.postContent,postMediaUrl:comment.postMediaUrl,postImagePrompt:comment.postImagePrompt};
   }
   if(event.eventType==="story.published") {
     const story=db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId,content,audience,expires_at AS expiresAt FROM stories WHERE id=?")
@@ -99,6 +154,24 @@ async function decide(character:CharacterRow,event:NonNullable<ReturnType<typeof
   const soul=readCharacterSoul(character.worldId,character.id);
   const memories=searchMemories({characterId:character.id,worldId:character.worldId,query:event.content+" previous conversations relationships and promises",limit:7});
   const research=knowledgeContext(character.ownerId,event.content);
+  const mediaUrl=event.type==="post"?event.mediaUrl:event.type==="comment"?event.postMediaUrl:null;
+  const mockImagePrompt=event.type==="post"?event.imagePrompt:event.type==="comment"?event.postImagePrompt:null;
+  let imageDataUrl:string|null=null;
+  let imageUnavailable=false;
+  if(mediaUrl) {
+    try { imageDataUrl=await readPostImageDataUrl(mediaUrl); imageUnavailable=!imageDataUrl; }
+    catch(error) { imageUnavailable=true; console.warn("[instachat] Could not load an uploaded post image for character perception:",error instanceof Error?error.message:"unknown error"); }
+  }
+  const eventForModel=event as unknown as Record<string,unknown>;
+  const visualContent=buildSocialDecisionContent({
+    event:eventForModel,
+    attentionScore:score,
+    relationshipWithAuthor:character.relationship,
+    muted:character.moderation==="muted",
+    imageDataUrl,
+    mockImagePrompt,
+    imageUnavailable
+  });
   const response=await generateWithAI(character.ownerId,"social_decision",[
     {role:"system",content:[
       "You are a social perception and action decision engine for one fictional character.",
@@ -111,13 +184,14 @@ async function decide(character:CharacterRow,event:NonNullable<ReturnType<typeof
       "Comments can be replies to an existing comment. Keep comments natural, concise and relevant.",
       "If muted, only choose dm or ignore; do not like, comment, share or post publicly.",
       "Viral posts are a strong social signal, but each character still has an individual opinion.",
+      "IMPORTANT VISUAL RULE: An actual image_url attachment is a picture you can inspect; analyse what is truly visible. A SIMULATED MOCK IMAGE attachment is a described imagined scene, separate from the caption; respond as if that scene is the post's visual content, but do not invent extra specifics beyond its description.",
       "Character: "+character.name+" (@"+character.username+"). Role: "+character.role+".",
       "Personality: "+(personality.description??"")+" Traits: "+(personality.traits??[]).join(", "),
       soul?"CHARACTER SOUL.md — persistent identity and continuity:\n"+soul:"",
       memories.length?"Relevant memories across my social life:\n"+buildMemoryContext(memories):"",
       research?"PRIVATE KNOWLEDGE DICTIONARY — background context only:\n"+research:""
     ].filter(Boolean).join("\n\n")},
-    {role:"user",content:JSON.stringify({event,attentionScore:score,relationshipWithAuthor:character.relationship,muted:character.moderation==="muted"})}
+    {role:"user",content:visualContent}
   ],true);
   const raw=response.content.trim().replace(/^[\x60]{3}(?:json)?\\s*/i,"").replace(/\\s*[\x60]{3}$/,"");
   const first=raw.indexOf("{"),last=raw.lastIndexOf("}");
@@ -311,7 +385,12 @@ export async function processSocialEvent(eventId:string) {
       db.prepare("UPDATE social_event_deliveries SET status='ignored',updated_at=? WHERE event_id=? AND character_id=?").run(now(),event.id,character.id);
       continue;
     }
-    const baseScore=attentionScore({character,content:visible.content,actorId:event.actorId,worldId:event.worldId,eventId:event.id});
+    const perceptionText=visible.type==="post"
+      ? visible.content+" "+(visible.imagePrompt??"")
+      : visible.type==="comment"
+        ? visible.content+" "+visible.postContent+" "+(visible.postImagePrompt??"")
+        : visible.content;
+    const baseScore=attentionScore({character,content:perceptionText,actorId:event.actorId,worldId:event.worldId,eventId:event.id});
     const score=Math.min(1,baseScore+("viral" in visible && visible.viral ? 0.32 : 0));
     db.prepare("UPDATE social_event_deliveries SET attention_score=?,updated_at=? WHERE event_id=? AND character_id=?").run(score,now(),event.id,character.id);
     if(score<.18) {

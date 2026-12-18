@@ -18,7 +18,8 @@ type PostItem = {
   username: string; displayName: string; avatarUrl: string | null;
   likeCount: number; commentCount: number; liked: number; saved: number; hacked?: number | boolean; mediaUrl?:string|null; imagePrompt?:string|null; mediaKind?:string|null;
 };
-type Story = { id: string; ownerId?:string; content: string; background: string; username: string; displayName: string; avatarUrl: string | null; createdAt: string };
+type StoryReplyTarget = { id:string; name:string; username:string };
+type Story = { id: string; ownerId?:string; worldId?:string|null; content: string; background: string; username: string; displayName: string; avatarUrl: string | null; createdAt: string; replyTargets?:StoryReplyTarget[] };
 type World = { id: string; name: string; description: string; dayNumber: number; currentDate: string; currentTime: string; paused: number; characterCount: number };
 type Character = { id: string; name: string; username: string; bio: string; avatarUrl: string | null; kind: string; personality: { description?: string; traits?: string[] }; worldCount: number };
 type Task = { id: string; label: string; weight: number; status: "pending" | "running" | "completed" | "failed"; progress: number; error?: string };
@@ -558,7 +559,7 @@ export default function App() {
   async function createStory(event: FormEvent) {
     event.preventDefault();
     try {
-      await post("/stories", { content: storyText.trim(), background: "#1877F2" });
+      await post("/stories", { content: storyText.trim(), background: "#1877F2", worldId:activeWorldId });
       setStoryText(""); setShowStoryForm(false); await loadSocial(); notify("Story posted.");
     } catch (err) { notify(err instanceof Error ? err.message : "Could not publish story."); }
   }
@@ -831,7 +832,23 @@ export default function App() {
 
     {storyIndex !== null && stories[storyIndex] && <StoryViewer story={stories[storyIndex]} onClose={() => setStoryIndex(null)}
       onPrevious={() => setStoryIndex(Math.max(0, storyIndex - 1))} onNext={() => setStoryIndex(storyIndex >= stories.length - 1 ? null : storyIndex + 1)}
-      onReact={async reaction=>{try{await post("/stories/"+stories[storyIndex].id+"/react",{reaction});notify("Story reaction sent.");}catch(err){notify(err instanceof Error?err.message:"Could not react to story.");}}}
+      onReact={async reaction=>{
+        try {
+          const result=await post<{reacted:boolean}>("/stories/"+stories[storyIndex].id+"/react",{reaction});
+          notify(result.reacted?"Story liked.":"Story like removed.");
+          return result;
+        } catch(err) { notify(err instanceof Error?err.message:"Could not react to story."); throw err; }
+      }}
+      onReply={async(content,characterId)=>{
+        try {
+          const result=await post<{conversationId:string}>("/stories/"+stories[storyIndex].id+"/reply",{content,characterId});
+          void loadSocial();
+          setActiveConversation(result.conversationId);
+          setStoryIndex(null);
+          setPage("messages");
+          notify("Story reply sent. Your character can respond in Messages.");
+        } catch(err) { notify(err instanceof Error?err.message:"Could not reply to story."); throw err; }
+      }}
       onAnalytics={stories[storyIndex].ownerId===user.id?()=>setStoryAnalyticsId(stories[storyIndex].id):undefined} />}
 
     {showAccountSwitcher && <Modal title="Your world profile" onClose={() => setShowAccountSwitcher(false)}>
@@ -896,7 +913,7 @@ function PostMedia({item}:{item:PostItem}) {
   if(item.mediaUrl)return <div className="post-media"><img src={item.mediaUrl} alt="Post attachment" loading="lazy"/></div>;
   if(item.mediaKind==="prompt"&&item.imagePrompt)return <div className="post-media-mock">
     <div className="post-media-mock-icon"><Image size={25}/></div>
-    <span className="eyebrow">MOCK IMAGE PROMPT</span>
+    <span className="eyebrow">SIMULATED VISUAL ATTACHMENT</span>
     <p>{item.imagePrompt}</p>
   </div>;
   return null;
@@ -916,7 +933,7 @@ function ComposerMediaControls({mode,setMode,file,setFile,prompt,setPrompt}:{
     </button>
     {mode==="upload"&&file&&<div className="composer-media-selected"><Image size={14}/><span>{file.name}</span><button type="button" onClick={()=>{setFile(null);setMode("none");}}><X size={13}/></button></div>}
     {mode==="prompt"&&<label className="composer-mock-prompt"><span>Describe the mock image</span><textarea rows={2} maxLength={1200} value={prompt} onChange={event=>setPrompt(event.target.value)} placeholder="A candid photo of the harbour at blue hour…"/></label>}
-    <span className="composer-media-hint">Choose a real photo or save a text prompt as a mock visual attachment.</span>
+    <span className="composer-media-hint">Uploaded photos are inspected by vision-capable AI. Mock visuals are treated as imagined scenes described separately from your caption.</span>
   </div>;
 }
 
@@ -1820,24 +1837,90 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   </div>;
 }
 
-function StoryViewer({ story, onClose, onPrevious, onNext, onReact,onAnalytics }: {
-  story:Story;onClose:()=>void;onPrevious:()=>void;onNext:()=>void;onReact:(reaction:string)=>void;onAnalytics?:()=>void;
+function StoryViewer({ story, onClose, onPrevious, onNext, onReact, onReply, onAnalytics }: {
+  story:Story;
+  onClose:()=>void;
+  onPrevious:()=>void;
+  onNext:()=>void;
+  onReact:(reaction:string)=>Promise<{reacted:boolean}>;
+  onReply:(content:string,characterId:string)=>Promise<void>;
+  onAnalytics?:()=>void;
 }) {
   const advanceRef=useRef(onNext);
+  const [reply,setReply]=useState("");
+  const [characterId,setCharacterId]=useState(story.replyTargets?.[0]?.id??"");
+  const [liked,setLiked]=useState(false);
+  const [reacting,setReacting]=useState(false);
+  const [replying,setReplying]=useState(false);
+  const [composing,setComposing]=useState(false);
   useEffect(()=>{advanceRef.current=onNext;},[onNext]);
-  useEffect(()=>{void post("/stories/"+story.id+"/view",{}).catch(()=>undefined);},[story.id]);
-  useEffect(()=>{const timer=window.setTimeout(()=>advanceRef.current(),5000);return()=>window.clearTimeout(timer);},[story.id]);
+  useEffect(()=>{
+    setReply("");
+    setCharacterId(story.replyTargets?.[0]?.id??"");
+    setLiked(false);
+    setComposing(false);
+    void post("/stories/"+story.id+"/view",{}).catch(()=>undefined);
+  },[story.id,story.replyTargets]);
+  useEffect(()=>{
+    if(composing)return;
+    const timer=window.setTimeout(()=>advanceRef.current(),6500);
+    return()=>window.clearTimeout(timer);
+  },[story.id,composing]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); if (e.key === "ArrowLeft") onPrevious(); if (e.key === "ArrowRight") onNext(); };
-    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
+    const onKey = (e: KeyboardEvent) => {
+      const target=e.target;
+      const typing=target instanceof HTMLElement && (target.isContentEditable || ["INPUT","TEXTAREA","SELECT"].includes(target.tagName));
+      if(typing)return;
+      if (e.key === "Escape") onClose();
+      if (e.key === "ArrowLeft") onPrevious();
+      if (e.key === "ArrowRight") onNext();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [onClose, onPrevious, onNext]);
+  async function reactToStory() {
+    if(reacting)return;
+    setReacting(true);
+    try {
+      const result=await onReact("like");
+      setLiked(result.reacted);
+    } catch { /* The parent displays the request error. */ }
+    finally {setReacting(false);}
+  }
+  async function sendReply(event:FormEvent) {
+    event.preventDefault();
+    if(!reply.trim()||!characterId||replying)return;
+    setReplying(true);
+    try {
+      await onReply(reply.trim(),characterId);
+      setReply("");
+    } catch { /* The parent displays the request error. */ }
+    finally {setReplying(false);}
+  }
+  const targets=story.replyTargets??[];
   return <motion.div className="story-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
     <button className="story-close" onClick={onClose}><X size={25} /></button>
     <button className="story-arrow prev" onClick={onPrevious}><ArrowLeft size={24} /></button>
     <div className="story-canvas" style={{ background: story.background || "#1877F2" }}>
-      <div className="story-progress"><span /></div><div className="story-viewer-head"><Avatar src={story.avatarUrl} name={story.displayName} size="sm" /><strong>{story.username}</strong><span>{timeAgo(story.createdAt)}</span>{onAnalytics&&<button onClick={onAnalytics} title="Story insights"><BarChart3 size={16}/></button>}<button onClick={onClose}><X size={17} /></button></div>
+      <div className="story-progress"><span /></div>
+      <div className="story-viewer-head"><Avatar src={story.avatarUrl} name={story.displayName} size="sm" /><strong>{story.username}</strong><span>{timeAgo(story.createdAt)}</span>{onAnalytics&&<button onClick={onAnalytics} title="Story insights"><BarChart3 size={16}/></button>}<button onClick={onClose}><X size={17} /></button></div>
       <div className="story-viewer-copy">{story.content}</div>
-      <div className="story-viewer-actions"><button className="story-react-button" onClick={()=>onReact("like")}><Heart size={19}/> Like</button></div>
+      <div className="story-viewer-actions">
+        <button type="button" className={"story-react-button"+(liked?" liked":"")} aria-pressed={liked} disabled={reacting} onClick={()=>void reactToStory()}>
+          <Heart size={19} fill={liked?"currentColor":"none"}/> {liked?"Liked":"Like"}
+        </button>
+      </div>
+      {targets.length>0 ? <form className="story-reply-form" onSubmit={sendReply} onFocus={()=>setComposing(true)} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setComposing(false);}}>
+        <label className="story-reply-target"><span>Reply privately to</span>
+          <select value={characterId} onChange={event=>setCharacterId(event.target.value)} aria-label="Choose a character to reply to">
+            {targets.map(target=><option key={target.id} value={target.id}>{target.name} · @{target.username}</option>)}
+          </select>
+        </label>
+        <div className="story-reply-entry">
+          <input value={reply} onChange={event=>setReply(event.target.value)} maxLength={1000} placeholder="Reply to this story…" aria-label="Story reply"/>
+          <button type="submit" disabled={!reply.trim()||!characterId||replying}>{replying?<LoaderCircle size={15} className="spin"/>:<Send size={15}/>}<span>Send</span></button>
+        </div>
+      </form> : <p className="story-reply-empty">Create or add a character to this world to reply privately to this story.</p>}
     </div>
     <button className="story-arrow next" onClick={onNext}><ArrowRight size={24} /></button>
   </motion.div>;
