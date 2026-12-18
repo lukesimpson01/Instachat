@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { db,newId,now } from "./db.js";
 import { requireAuth,authenticatedId } from "./auth.js";
 import { enqueueJob } from "./queue.js";
+import { enqueueCharacterReply } from "./messaging.js";
 import { isWorldMember,isWorldOwner,canAccessConversation,canReadPost } from "./permissions.js";
 import { getRelationships } from "./relationships.js";
 import { searchMemories } from "./memory.js";
@@ -264,7 +265,7 @@ extendedRouter.get("/conversations/:id/shared",(req,res)=>{
 extendedRouter.post("/conversations/:id/share-content",(req,res)=>{
   const userId=authenticatedId(req);
   if(!canAccessConversation(req.params.id,userId)) return res.status(404).json({error:"Conversation not found."});
-  const parsed=z.object({contentType:z.enum(["post","story","profile","world"]),contentId:z.string()}).safeParse(req.body);
+  const parsed=z.object({contentType:z.enum(["post","story","profile","world"]),contentId:z.string(),note:z.string().trim().max(1000).optional()}).safeParse(req.body);
   if(!parsed.success) return res.status(400).json({error:"Choose valid content to share."});
   let worldId:string|null=null,visibility="public",preview="";
   if(parsed.data.contentType==="post"){
@@ -287,11 +288,23 @@ extendedRouter.post("/conversations/:id/share-content",(req,res)=>{
   const messageId=newId(),refId=newId(),stamp=now();
   db.transaction(()=>{
     db.prepare("INSERT INTO messages (id,conversation_id,sender_type,sender_id,content,shared_type,shared_id,created_at) VALUES(?,?,'user',?,?,?,?,?)")
-      .run(messageId,req.params.id,userId,preview.slice(0,500),parsed.data.contentType,parsed.data.contentId,stamp);
+      .run(messageId,req.params.id,userId,(parsed.data.note || "Shared a "+parsed.data.contentType+".").slice(0,1000),parsed.data.contentType,parsed.data.contentId,stamp);
     db.prepare("INSERT INTO shared_content_references (id,conversation_id,message_id,content_type,content_id,world_id,visibility,created_by_type,created_by_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
       .run(refId,req.params.id,messageId,parsed.data.contentType,parsed.data.contentId,worldId,visibility,"user",userId,stamp);
     db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(stamp,req.params.id);
   })();
+  const conversation=db.prepare("SELECT kind FROM conversations WHERE id=?").get(req.params.id) as {kind:string}|undefined;
+  if(conversation?.kind==="group"){
+    enqueueJob("group_chat_burst",{conversationId:req.params.id,force:true},"group-share:"+messageId);
+  } else {
+    const hasCharacter=Boolean(db.prepare("SELECT 1 FROM conversation_members WHERE conversation_id=? AND actor_type='character' LIMIT 1").get(req.params.id));
+    if(hasCharacter) enqueueCharacterReply(req.params.id,userId);
+    const recipients=db.prepare("SELECT actor_id AS userId FROM conversation_members WHERE conversation_id=? AND actor_type='user' AND actor_id<>?").all(req.params.id,userId) as Array<{userId:string}>;
+    for(const recipient of recipients){
+      db.prepare("INSERT INTO notifications (id,user_id,actor_type,actor_id,kind,entity_id,message,world_id,created_at) VALUES(?,?,'user',?,'shared_content',?,?,?,?)")
+        .run(newId(),recipient.userId,userId,messageId,"Shared a "+parsed.data.contentType+" with you.",worldId,stamp);
+    }
+  }
   res.status(201).json({messageId,referenceId:refId});
 });
 
