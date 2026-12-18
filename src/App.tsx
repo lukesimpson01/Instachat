@@ -1099,6 +1099,158 @@ function ContextColumn({ user, worlds, characters, activeWorldId, onSwitch, onWo
   </aside>;
 }
 
+type SharePostModalProps = {
+  item:PostItem;conversations:Conversation[];characters:Character[];
+  onClose:()=>void;onSend:(recipient:ShareRecipient,note:string)=>Promise<void>;onCopyLink:()=>Promise<void>;
+};
+function SharePostModal({item,conversations,characters,onClose,onSend,onCopyLink}:SharePostModalProps) {
+  const [selected,setSelected]=useState<ShareRecipient[]>([]);
+  const [note,setNote]=useState("");
+  const [query,setQuery]=useState("");
+  const [results,setResults]=useState<ShareRecipient[]>([]);
+  const [searching,setSearching]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const recent:ShareRecipient[]=conversations.slice(0,8).map(c=>({
+    key:"conversation:"+c.id,type:"conversation",id:c.id,name:c.title||"Conversation",
+    subtitle:c.lastMessage||"Direct message"
+  }));
+  const cast:ShareRecipient[]=characters.map(ch=>({
+    key:"character:"+ch.id,type:"character",id:ch.id,name:ch.name,avatarUrl:ch.avatarUrl,
+    subtitle:"@"+ch.username+" · Character"
+  }));
+  async function searchPeople(event:FormEvent) {
+    event.preventDefault();
+    if(!query.trim()){setResults([]);return;}
+    setSearching(true);setError("");
+    try{
+      const found=await api<{users:Array<Record<string,unknown>>;characters:Array<Record<string,unknown>>}>("/search?q="+encodeURIComponent(query.trim()));
+      const mapped:ShareRecipient[]=[
+        ...found.users.map(value=>({key:"user:"+String(value.id),type:"user" as const,id:String(value.id),name:String(value.displayName||value.username||"Account"),avatarUrl:value.avatarUrl?String(value.avatarUrl):null,subtitle:"@"+String(value.username||"") })),
+        ...found.characters.map(value=>({key:"character:"+String(value.id),type:"character" as const,id:String(value.id),name:String(value.name||value.username||"Character"),avatarUrl:value.avatarUrl?String(value.avatarUrl):null,subtitle:"@"+String(value.username||"")+" · Character"}))
+      ];
+      setResults(mapped);
+      if(!mapped.length)setError("No matching accounts or characters.");
+    }catch(err){setError(err instanceof Error?err.message:"Could not search recipients.");}
+    finally{setSearching(false);}
+  }
+  function toggle(recipient:ShareRecipient) {
+    setSelected(current=>current.some(item=>item.key===recipient.key)
+      ?current.filter(item=>item.key!==recipient.key):[...current,recipient]);
+  }
+  async function send() {
+    if(!selected.length){setError("Choose at least one recipient.");return;}
+    setBusy(true);setError("");
+    try{
+      for(const recipient of selected) await onSend(recipient,note);
+      onClose();
+    }catch(err){setError(err instanceof Error?err.message:"One or more messages could not be sent.");}
+    finally{setBusy(false);}
+  }
+  const visible=query.trim()?results:recent;
+  return <Modal title="Share" onClose={busy?()=>undefined:onClose}>
+    <div className="share-post-preview">
+      <Avatar name={item.displayName} src={item.avatarUrl} size="md"/>
+      <div><strong>@{item.username}</strong><p>{item.content}</p></div>
+    </div>
+    <form className="share-search" onSubmit={searchPeople}>
+      <Search size={17}/><input value={query} onChange={event=>{setQuery(event.target.value);setResults([]);setError("");}} placeholder="Search people or characters"/>
+      <button type="submit" disabled={searching} aria-label="Search recipients">{searching?<LoaderCircle size={16} className="spin"/>:<ArrowUpRight size={16}/>}</button>
+    </form>
+    <label className="share-note-label">Write a message <textarea value={note} onChange={event=>setNote(event.target.value)} rows={2} maxLength={1000} placeholder="Say something about this post..."/></label>
+    <div className="share-recipient-heading"><strong>{query.trim()?"Search results":"Send to"}</strong><span>{selected.length} selected</span></div>
+    <div className="share-recipient-list">
+      {visible.map(recipient=><button type="button" className={"share-recipient"+(selected.some(value=>value.key===recipient.key)?" selected":"")} key={recipient.key} onClick={()=>toggle(recipient)}>
+        <Avatar name={recipient.name} src={recipient.avatarUrl} size="md"/>
+        <span className="share-recipient-copy"><strong>{recipient.name}</strong><small>{recipient.subtitle}</small></span>
+        <span className="share-recipient-check">{selected.some(value=>value.key===recipient.key)?<Check size={15}/>:<Circle size={17}/>}</span>
+      </button>)}
+      {query.trim()&&visible.length===0&&!searching&&<p className="share-empty">Search for an account or a character to send this post.</p>}
+      {!query.trim()&&visible.length===0&&cast.length===0&&<p className="share-empty">Your recent conversations and characters will appear here.</p>}
+      {!query.trim()&&cast.length>0&&<div className="share-cast">
+        <span className="eyebrow">YOUR CHARACTERS</span>
+        {cast.slice(0,10).map(recipient=><button type="button" className={"share-recipient"+(selected.some(value=>value.key===recipient.key)?" selected":"")} key={recipient.key} onClick={()=>toggle(recipient)}>
+          <Avatar name={recipient.name} src={recipient.avatarUrl} size="md"/>
+          <span className="share-recipient-copy"><strong>{recipient.name}</strong><small>{recipient.subtitle}</small></span>
+          <span className="share-recipient-check">{selected.some(value=>value.key===recipient.key)?<Check size={15}/>:<Circle size={17}/>}</span>
+        </button>)}
+      </div>}
+    </div>
+    {error&&<p className="share-error">{error}</p>}
+    <div className="share-footer">
+      <button type="button" className="secondary-button" disabled={busy} onClick={()=>void onCopyLink()}><ArrowUpRight size={15}/> Copy link</button>
+      <button type="button" className="primary-button" disabled={busy||!selected.length} onClick={()=>void send()}>{busy?<LoaderCircle size={15} className="spin"/>:<Send size={15}/>} Send{selected.length>1?" ("+selected.length+")":""}</button>
+    </div>
+  </Modal>;
+}
+
+function PostDetailModal({postId,onClose,onShare,notify}:{
+  postId:string;onClose:()=>void;onShare:(item:PostItem)=>void;notify:(message:string)=>void;
+}) {
+  const [detail,setDetail]=useState<{post:PostItem;comments:Comment[]}|null>(null);
+  const [loading,setLoading]=useState(true);
+  const [draft,setDraft]=useState("");
+  const [busy,setBusy]=useState(false);
+  const load=useCallback(async()=>{
+    setLoading(true);
+    try{const result=await api<{post:PostItem;comments:Comment[]}>("/posts/"+postId);setDetail(result);}
+    catch(err){notify(err instanceof Error?err.message:"This post is unavailable.");onClose();}
+    finally{setLoading(false);}
+  },[postId,notify,onClose]);
+  useEffect(()=>{void load();},[load]);
+  async function like() {
+    if(!detail)return;
+    try{
+      const result=await post<{liked:boolean;likeCount:number}>("/posts/"+postId+"/like");
+      setDetail(current=>current?{...current,post:{...current.post,liked:result.liked?1:0,likeCount:result.likeCount}}:current);
+    }catch(err){notify(err instanceof Error?err.message:"Could not like this post.");}
+  }
+  async function comment(event:FormEvent) {
+    event.preventDefault();if(!draft.trim())return;
+    setBusy(true);
+    try{await post("/posts/"+postId+"/comments",{content:draft.trim()});setDraft("");await load();}
+    catch(err){notify(err instanceof Error?err.message:"Could not publish comment.");}
+    finally{setBusy(false);}
+  }
+  return <Modal title="Post" onClose={onClose}>
+    {loading&&!detail?<div className="post-detail-loading"><LoaderCircle size={22} className="spin"/> Loading post…</div>:detail&&<>
+      <div className="post-detail-author"><Avatar src={detail.post.avatarUrl} name={detail.post.displayName}/><div><strong>@{detail.post.username}</strong><span>{detail.post.displayName} · {timeAgo(detail.post.createdAt)}</span></div></div>
+      <p className="post-detail-copy">{detail.post.content}</p>
+      <div className="post-detail-actions">
+        <button className={detail.post.liked?"liked":""} onClick={()=>void like()}><Heart size={18} fill={detail.post.liked?"currentColor":"none"}/>{detail.post.likeCount}</button>
+        <span><MessageCircle size={17}/>{detail.post.commentCount} comments</span>
+        <button onClick={()=>onShare(detail.post)}><Send size={17}/> Share</button>
+      </div>
+      <div className="post-detail-comments">
+        <strong>Comments</strong>
+        {detail.comments.length?detail.comments.map(comment=><div className="post-detail-comment" key={comment.id}><b>@{comment.username}</b><span>{comment.content}</span></div>):<p className="muted small">No comments yet. Start the conversation.</p>}
+      </div>
+      <form className="post-detail-comment-form" onSubmit={comment}><input value={draft} onChange={event=>setDraft(event.target.value)} placeholder="Add a comment…" maxLength={1000}/><button className="primary-button" disabled={busy||!draft.trim()}>{busy?"Posting…":"Post"}</button></form>
+    </>}
+  </Modal>;
+}
+
+function ProfileDetailModal({userId,onClose,onOpenPost,onMessage}:{
+  userId:string;onClose:()=>void;onOpenPost:(id:string)=>void;onMessage:(id:string,name:string)=>void;
+}) {
+  const [detail,setDetail]=useState<{user:{id:string;username:string;displayName:string;bio:string;avatarUrl:string|null;following:boolean;postCount:number};posts:PostItem[]}|null>(null);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    let alive=true;
+    void api<{user:{id:string;username:string;displayName:string;bio:string;avatarUrl:string|null;following:boolean;postCount:number};posts:PostItem[]}>("/users/"+userId)
+      .then(result=>{if(alive)setDetail(result as unknown as typeof detail);})
+      .catch(()=>{if(alive)setDetail(null);})
+      .finally(()=>{if(alive)setLoading(false);});
+    return()=>{alive=false;};
+  },[userId]);
+  return <Modal title="Profile" onClose={onClose}>
+    {loading?<div className="post-detail-loading"><LoaderCircle size={22} className="spin"/> Loading profile…</div>:!detail?<p className="muted small">This account could not be opened.</p>:<>
+      <div className="profile-detail-head"><Avatar src={detail.user.avatarUrl} name={detail.user.displayName} size="xl"/><div><h2>{detail.user.username}</h2><strong>{detail.user.displayName}</strong><p>{detail.user.bio||"No bio added yet."}</p><span>{detail.user.postCount} posts</span><button className="primary-button" onClick={()=>{onClose();onMessage(detail.user.id,detail.user.displayName);}}><MessageCircle size={15}/> Message</button></div></div>
+      <div className="profile-detail-posts"><strong>Posts</strong>{detail.posts.length?detail.posts.map(item=><button key={item.id} onClick={()=>onOpenPost(item.id)}><span>{item.content}</span><small>{item.likeCount} likes · {item.commentCount} comments</small><ArrowUpRight size={15}/></button>):<p className="muted small">No posts available.</p>}</div>
+    </>}
+  </Modal>;
+}
+
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
