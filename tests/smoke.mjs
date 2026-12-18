@@ -136,10 +136,15 @@ try {
       description: "A small world used to verify persisted generation jobs.",
       setting: "CI environment",
       genre: "Smoke test",
-      timePeriod: "Present day"
+      timePeriod: "Present day",
+      profile: { username: "ci_profile", displayName: "CI Profile", age: 25, bio: "A profile used by the smoke test.", avatarUrl: null }
     }
   });
   if (!world.worldId || !world.generation?.id) throw new Error("World creation did not persist a generation job.");
+  const createdProfile = await call("/api/worlds/" + world.worldId + "/profile");
+  if (createdProfile.profile?.username !== "ci_profile" || createdProfile.profile?.age !== 25) throw new Error("World-specific profile identity was not persisted.");
+  const savedProfiles = await call("/api/world-profiles");
+  if (!savedProfiles.profiles?.some(item => item.worldId === world.worldId && item.username === "ci_profile")) throw new Error("Saved world profiles were not available for reuse.");
 
   let generation = null;
   for (let attempt = 0; attempt < 60; attempt += 1) {

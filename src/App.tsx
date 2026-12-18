@@ -11,7 +11,8 @@ import {
 } from "lucide-react";
 import { api, post } from "./api";
 
-type User = { id: string; username: string; display_name: string; bio: string; avatar_url: string | null };
+type User = { id: string; username: string; display_name: string; age?: number | null; bio: string; avatar_url: string | null };
+type WorldProfile = { worldId: string; worldName: string; username: string; displayName: string; age: number | null; bio: string; avatarUrl: string | null; updatedAt: string };
 type PostItem = {
   id: string; ownerId: string; worldId: string | null; content: string; createdAt: string;
   username: string; displayName: string; avatarUrl: string | null;
@@ -65,6 +66,8 @@ export default function App() {
   const [posts, setPosts] = useState<PostItem[]>([]);
   const [stories, setStories] = useState<Story[]>([]);
   const [worlds, setWorlds] = useState<World[]>([]);
+  const [worldProfiles, setWorldProfiles] = useState<WorldProfile[]>([]);
+  const [selectedProfileWorldId, setSelectedProfileWorldId] = useState("");
   const [characters, setCharacters] = useState<Character[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversation, setActiveConversation] = useState<string | null>(null);
@@ -114,6 +117,17 @@ export default function App() {
     setToast(message);
     window.setTimeout(() => setToast(""), 3200);
   }, []);
+  async function openCreateWorld() {
+    try {
+      const result = await api<{ profiles: WorldProfile[] }>("/world-profiles");
+      setWorldProfiles(result.profiles);
+    } catch (error) {
+      setWorldProfiles([]);
+      notify(error instanceof Error ? error.message : "Could not load your saved world profiles.");
+    }
+    setSelectedProfileWorldId("");
+    setShowCreateWorld(true);
+  }
   function openPostAnalytics(postId:string,tab:"likes"|"views"){setPostAnalytics({postId,tab});}
 
 
@@ -499,6 +513,7 @@ export default function App() {
       const profileInput = {
         username: String(form.get("username") || ""),
         displayName: String(form.get("displayName") || ""),
+        age: activeWorldId ? Number(form.get("age")) : undefined,
         bio: String(form.get("bio") || ""),
         avatarUrl: String(form.get("avatarUrl") || "").trim() || null
       };
@@ -559,15 +574,18 @@ export default function App() {
         timePeriod: String(form.get("period") || ""),
         selectedCharacterIds: form.getAll("characterIds").map(String),
         requestedCharacterNames: String(form.get("requestedCharacterNames") || "").split(/[\n,;]+/).map(name=>name.trim()).filter(Boolean).slice(0,12),
-        playerPersona: { name: String(form.get("profileName") || user?.display_name || "") },
+        playerPersona: { name: String(form.get("profileName") || user?.display_name || ""), age: Number(form.get("profileAge")) },
         profile: {
           username: String(form.get("profileUsername") || ""),
           displayName: String(form.get("profileName") || ""),
+          age: Number(form.get("profileAge")),
           bio: String(form.get("profileBio") || ""),
           avatarUrl: String(form.get("profileAvatarUrl") || "").trim() || null
         }
       });
       setUser(result.profile);
+      const profileAvatarFile = form.get("profileAvatarFile");
+      if (profileAvatarFile instanceof File && profileAvatarFile.size > 0) await uploadAvatar(profileAvatarFile, "world-profile", result.worldId);
       setJob(result.generation);
       setJobWorld({ name: String(form.get("name") || "") });
       setShowCreateWorld(false); setPage("worlds"); setActiveWorldId(result.worldId); setFeedTab("World"); notify("World saved. Generation has started.");
@@ -679,6 +697,10 @@ export default function App() {
     </AnimatePresence> : <div className="startup-error"><strong>InstaChat could not connect.</strong><p>Check that the local development server is running, then refresh this page.</p><button className="primary-button" onClick={()=>window.location.reload()}>Retry</button></div>}
   </div>;
 
+  const selectedWorldProfile = worldProfiles.find(profile => profile.worldId === selectedProfileWorldId) ?? null;
+  const profileDefaults = selectedWorldProfile
+    ? { username: selectedWorldProfile.username, displayName: selectedWorldProfile.displayName, age: selectedWorldProfile.age, bio: selectedWorldProfile.bio, avatarUrl: selectedWorldProfile.avatarUrl }
+    : (activeWorldId && user ? { username: user.username, displayName: user.display_name, age: user.age ?? null, bio: user.bio, avatarUrl: user.avatar_url } : null);
 
   return <div className="root-shell"><div className="app-frame app-frame-worlds">
     <main className={"page-area page-" + page}>
@@ -690,9 +712,9 @@ export default function App() {
         setCommentDraft={setCommentDraft} submitComment={submitComment} setStoryIndex={setStoryIndex}
         setShowStoryForm={setShowStoryForm} activeWorld={worlds.find(w => w.id === activeWorldId) ?? null} worlds={worlds}
         setActiveWorldId={setActiveWorldId} updateClock={updateWorldClock} job={job} jobWorld={jobWorld}
-        onCreateWorld={()=>setShowCreateWorld(true)} onViewWorlds={()=>setPage("worlds")} onEnterWorld={enterWorld} onExitWorld={exitWorld} onResumeWorld={loadJob} onManageWorld={openWorldManager} onPostAnalytics={openPostAnalytics}
+        onCreateWorld={openCreateWorld} onViewWorlds={()=>setPage("worlds")} onEnterWorld={enterWorld} onExitWorld={exitWorld} onResumeWorld={loadJob} onManageWorld={openWorldManager} onPostAnalytics={openPostAnalytics}
         composerImageMode={composerImageMode} setComposerImageMode={setComposerImageMode} composerImageFile={composerImageFile} setComposerImageFile={setComposerImageFile} composerImagePrompt={composerImagePrompt} setComposerImagePrompt={setComposerImagePrompt} />}
-      {(page === "worlds" || (page === "home" && !activeWorldId)) && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={world=>void enterWorld(world)} onManage={openWorldManager} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld}
+      {(page === "worlds" || (page === "home" && !activeWorldId)) && <WorldsPage worlds={worlds} onCreate={openCreateWorld} onOpen={world=>void enterWorld(world)} onManage={openWorldManager} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld}
         onRetry={async () => {
           if (!job) return;
           try { const result = await post<{ job: GenerationJob }>("/generation/" + job.id + "/retry"); setJob(result.job); }
@@ -718,7 +740,7 @@ export default function App() {
         }} onDeleted={async () => {
           const p = await api<{ providers: Provider[] }>("/settings/ai/providers"); setProviders(p.providers); notify("Provider removed.");
         }} />}
-      {page === "world" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={w => { setWorldDetail(w); setActiveWorldId(w.id); setPage("home"); }} onManage={openWorldManager} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld} onRetry={() => undefined} onOpenSettings={() => setPage("settings")} worldDetail={worldDetail} updateClock={updateWorldClock} />}
+      {page === "world" && <WorldsPage worlds={worlds} onCreate={openCreateWorld} onOpen={w => { setWorldDetail(w); setActiveWorldId(w.id); setPage("home"); }} onManage={openWorldManager} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld} onRetry={() => undefined} onOpenSettings={() => setPage("settings")} worldDetail={worldDetail} updateClock={updateWorldClock} />}
         </motion.div>
       </AnimatePresence>
     </main>
@@ -740,10 +762,21 @@ export default function App() {
       onAddCharacter={id=>void addManagedCharacter(id)} onGenerateCharacter={prompt=>void generateManagedCharacter(prompt)} />}
     {showCreateWorld && <Modal title="Create a world" onClose={() => setShowCreateWorld(false)}>
       <form className="stack-form" onSubmit={createWorld}>
-        <div className="form-section-heading"><strong>Your profile in this world</strong><span>This identity is separate from your profiles in other worlds.</span></div>
-        <div className="form-row"><label>Username<input name="profileUsername" required minLength={3} maxLength={24} pattern="[A-Za-z0-9_.]+" defaultValue={user?.username || ""} placeholder="your_username" /></label><label>Name<input name="profileName" required maxLength={60} defaultValue={user?.display_name || ""} placeholder="Your name" /></label></div>
-        <label>Bio (optional)<textarea name="profileBio" rows={2} maxLength={160} defaultValue={user?.bio || ""} placeholder="A little about you in this world..." /></label>
-        <label>Profile image URL (optional)<input name="profileAvatarUrl" type="url" maxLength={1000} defaultValue={user?.avatar_url || ""} placeholder="https://..." /></label>
+        <div key={selectedProfileWorldId || "new-world-profile"}>
+          <div className="form-section-heading"><strong>Your profile in this world</strong><span>Every world has its own identity. You can reuse a profile you have already made.</span></div>
+          {worldProfiles.length > 0 && <label>Use an existing profile (optional)
+            <select name="profileTemplate" value={selectedProfileWorldId} onChange={event => setSelectedProfileWorldId(event.target.value)}>
+              <option value="">Create a new profile</option>
+              {worldProfiles.map(profile => <option key={profile.worldId} value={profile.worldId}>{profile.displayName} (@{profile.username}) · {profile.worldName}</option>)}
+            </select>
+          </label>}
+          <div className="form-row"><label>Username<input name="profileUsername" required minLength={3} maxLength={24} pattern="[A-Za-z0-9_.]+" defaultValue={profileDefaults?.username || ""} placeholder="your_username" /></label><label>Name<input name="profileName" required maxLength={60} defaultValue={profileDefaults?.displayName || ""} placeholder="Your name" /></label></div>
+          <label>Age<input name="profileAge" type="number" required min={13} max={120} step={1} defaultValue={profileDefaults?.age ?? ""} placeholder="Your age" /></label>
+          <label>Bio (optional)<textarea name="profileBio" rows={2} maxLength={160} defaultValue={profileDefaults?.bio || ""} placeholder="A little about you in this world..." /></label>
+          <label>Profile image URL (optional)<input name="profileAvatarUrl" type="url" maxLength={1000} defaultValue={profileDefaults?.avatarUrl || ""} placeholder="https://..." /></label>
+          <label>Upload profile picture (optional)<input name="profileAvatarFile" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+          <p className="form-hint">JPEG, PNG or WebP · maximum 700 KB. Each world saves its own profile image.</p>
+        </div>
         <label>World name<input name="name" required minLength={2} maxLength={80} placeholder="Northwood University" /></label>
         <section className="world-setup-section">
           <div className="form-section-heading"><strong>Characters</strong><span>Choose from your character library or enter names to generate.</span></div>
@@ -778,6 +811,7 @@ export default function App() {
       <form className="stack-form" onSubmit={saveProfile}>
         <label>Username<input name="username" required minLength={3} maxLength={24} pattern="[A-Za-z0-9_.]+" defaultValue={user.username} /></label>
         <label>Name<input name="displayName" required maxLength={60} defaultValue={user.display_name} /></label>
+        {activeWorldId && <label>Age<input name="age" type="number" required min={13} max={120} step={1} defaultValue={user.age ?? ""} /></label>}
         <label>Bio<textarea name="bio" rows={3} maxLength={160} defaultValue={user.bio} /></label>
         <label>Avatar image URL<input name="avatarUrl" type="url" maxLength={1000} defaultValue={user.avatar_url || ""} placeholder="https://..." /></label>
         <label>Upload profile picture<input type="file" accept="image/jpeg,image/png,image/webp" onChange={uploadProfileAvatar} /></label>
