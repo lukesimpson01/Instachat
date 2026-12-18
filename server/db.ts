@@ -9,7 +9,7 @@ export const db = new Database(databasePath);
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
 db.pragma("busy_timeout = 5000");
-db.exec(\`
+db.exec(`
   CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY,username TEXT NOT NULL COLLATE NOCASE UNIQUE,display_name TEXT NOT NULL,bio TEXT NOT NULL DEFAULT '',avatar_url TEXT,password_hash TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires_at TEXT NOT NULL,created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS worlds (id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',scenario_json TEXT NOT NULL,current_date TEXT NOT NULL,current_time TEXT NOT NULL,day_number INTEGER NOT NULL DEFAULT 1,paused INTEGER NOT NULL DEFAULT 0,time_scale REAL NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
@@ -41,6 +41,6 @@ db.exec(\`
   CREATE INDEX IF NOT EXISTS idx_generation_owner ON generation_jobs(owner_id,created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id,created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_memories_character ON character_memories(character_id,world_id,created_at DESC);
-\`);
+`);
 export const now = () => new Date().toISOString();
 export const newId = () => randomUUID();
