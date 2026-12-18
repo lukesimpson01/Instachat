@@ -709,8 +709,8 @@ router.get("/users/:id/insights",(req,res)=>{
     (SELECT COUNT(*) FROM posts WHERE owner_id=?) AS posts,
     (SELECT COUNT(*) FROM post_likes l JOIN posts p ON p.id=l.post_id WHERE p.owner_id=?)+(SELECT COUNT(*) FROM character_likes l JOIN posts p ON p.id=l.post_id WHERE p.owner_id=?) AS likes,
     (SELECT COUNT(*) FROM comments c JOIN posts p ON p.id=c.post_id WHERE p.owner_id=?) AS comments,
-    (SELECT COUNT(*) FROM post_views v JOIN posts p ON p.id=v.post_id WHERE p.owner_id=?) AS postViews`).get(userId,userId,userId,userId,userId);
-  res.json({summary:{...summary,profileVisits:visits.count},posts:postStats,stories});
+    (SELECT COUNT(*) FROM post_views v JOIN posts p ON p.id=v.post_id WHERE p.owner_id=?) AS postViews`).get(userId,userId,userId,userId,userId) as {posts:number;likes:number;comments:number;postViews:number}|undefined;
+  res.json({summary:{posts:summary?.posts??0,likes:summary?.likes??0,comments:summary?.comments??0,postViews:summary?.postViews??0,profileVisits:visits.count},posts:postStats,stories});
 });
 router.get("/users/:id/followers",(req,res)=>{
   const userId=authenticatedId(req);
