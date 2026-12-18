@@ -962,3 +962,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .form-section-heading { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 -2px; }
 .form-section-heading strong { font-size: 13px; }
 .form-section-heading span { color: var(--text-secondary); font-size: 11px; }
+
+
+/* World-first shell with no social navigation rail or account sidebar. */
+.app-frame-worlds{display:block!important;max-width:none!important;width:100%;min-height:100vh}
+.app-frame-worlds>.page-area{width:100%;max-width:none;margin:0 auto;padding:0;min-width:0}
+.app-frame-worlds .page-transition-shell{min-height:100vh}
+.world-setup-section{display:grid;gap:14px;padding-top:16px;margin-top:8px;border-top:1px solid var(--line,#e8e8e8)}
+.world-character-select{min-height:116px}
