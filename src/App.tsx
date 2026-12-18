@@ -664,7 +664,7 @@ export default function App() {
     {openedPostId && <PostDetailModal postId={openedPostId} onClose={closePostDetail} onShare={sharePost} notify={notify} />}
     {openedProfileId && <ProfileDetailModal userId={openedProfileId} onClose={() => setOpenedProfileId(null)} onOpenPost={id => { setOpenedProfileId(null); openPost(id); }} onMessage={startUserConversation} />}
     {shareTarget && <SharePostModal item={shareTarget} conversations={conversations} characters={characters}
-      onClose={() => setShareTarget(null)} onSend={sendPostToRecipient} onCopyLink={() => copyPostLink(shareTarget)} />}
+      onClose={() => setShareTarget(null)} onSend={sendPostToRecipient} onSent={loadSocial} onCopyLink={() => copyPostLink(shareTarget)} />}
 
   </div>
   <AnimatePresence>
@@ -1102,9 +1102,9 @@ function ContextColumn({ user, worlds, characters, activeWorldId, onSwitch, onWo
 
 type SharePostModalProps = {
   item:PostItem;conversations:Conversation[];characters:Character[];
-  onClose:()=>void;onSend:(recipient:ShareRecipient,note:string)=>Promise<void>;onCopyLink:()=>Promise<void>;
+  onClose:()=>void;onSend:(recipient:ShareRecipient,note:string)=>Promise<void>;onSent:()=>Promise<void>;onCopyLink:()=>Promise<void>;
 };
-function SharePostModal({item,conversations,characters,onClose,onSend,onCopyLink}:SharePostModalProps) {
+function SharePostModal({item,conversations,characters,onClose,onSend,onSent,onCopyLink}:SharePostModalProps) {
   const [selected,setSelected]=useState<ShareRecipient[]>([]);
   const [note,setNote]=useState("");
   const [query,setQuery]=useState("");
@@ -1144,6 +1144,7 @@ function SharePostModal({item,conversations,characters,onClose,onSend,onCopyLink
     setBusy(true);setError("");
     try{
       for(const recipient of selected) await onSend(recipient,note);
+      await onSent();
       onClose();
     }catch(err){setError(err instanceof Error?err.message:"One or more messages could not be sent.");}
     finally{setBusy(false);}
