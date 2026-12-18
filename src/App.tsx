@@ -757,7 +757,7 @@ export default function App() {
       <button className="secondary-button full-width" onClick={() => { setShowAccountSwitcher(false); setShowProfileEditor(true); }}>Edit this world's profile</button>
       <p className="form-hint">Each world has its own name, username, bio and optional profile image. Your profiles stay separate between worlds.</p>
     </Modal>}
-    {openedPostId && <PostDetailModal postId={openedPostId} onClose={closePostDetail} onShare={sharePost} notify={notify} />}
+    {openedPostId && <PostDetailModal postId={openedPostId} onClose={closePostDetail} onShare={sharePost} notify={notify} onAnalytics={openPostAnalytics} />}
     {postAnalytics&&<PostAnalyticsModal postId={postAnalytics.postId} tab={postAnalytics.tab} onTab={tab=>setPostAnalytics(current=>current?{...current,tab}:current)} onClose={()=>setPostAnalytics(null)}/>}
     {storyAnalyticsId&&<StoryAnalyticsModal storyId={storyAnalyticsId} onClose={()=>setStoryAnalyticsId(null)}/>}
     {showProfileInsights&&<ProfileInsightsModal userId={user.id} onClose={()=>setShowProfileInsights(false)}/>}
