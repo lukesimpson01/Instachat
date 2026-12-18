@@ -1162,16 +1162,57 @@ function NotificationsPage({onOpen,notify}:{
   </div>;
 }
 
-function ProfilePage({ user, posts, onEdit }: { user: User; posts: PostItem[]; onEdit: () => void }) {
-  const own = posts.filter(item => item.ownerId === user.id);
-  return <div className="profile-page"><div className="profile-header"><Avatar src={user.avatar_url} name={user.display_name} size="xl" />
-    <div className="profile-main"><div className="profile-name-row"><h1>{user.username}</h1><button className="secondary-button" onClick={onEdit}>Edit profile</button></div>
-      <div className="profile-stats"><span><strong>{own.length}</strong> posts</span><span><strong>—</strong> followers</span><span><strong>—</strong> following</span></div>
-      <strong>{user.display_name}</strong><p>{user.bio || "Share a little about yourself."}</p>
-    </div></div>
-    <div className="profile-tabs"><span className="selected">POSTS</span><span>REPLIES</span></div>
-    {own.length === 0 ? <div className="empty-state"><MessageSquareText size={25} /><h3>No posts yet</h3><p>Your posts will be collected here.</p></div> : own.map(item => <div className="profile-post" key={item.id}>{item.content}<span>{timeAgo(item.createdAt)} · {item.likeCount} likes</span></div>)}
+function ProfilePage({user,posts,onEdit,onOpenPost,onOpenList}:{
+  user:User;posts:PostItem[];onEdit:()=>void;onOpenPost:(id:string)=>void;onOpenList:(kind:"followers"|"following")=>void;
+}) {
+  const own=posts.filter(item=>item.ownerId===user.id);
+  const [counts,setCounts]=useState({followerCount:0,followingCount:0,postCount:own.length});
+  useEffect(()=>{
+    let alive=true;
+    void api<{user:{followerCount:number;followingCount:number;postCount:number}}>("/users/"+user.id)
+      .then(result=>{if(alive)setCounts({followerCount:result.user.followerCount??0,followingCount:result.user.followingCount??0,postCount:result.user.postCount??own.length});})
+      .catch(()=>undefined);
+    return()=>{alive=false;};
+  },[user.id,own.length]);
+  return <div className="profile-page">
+    <div className="profile-header"><Avatar src={user.avatar_url} name={user.display_name} size="xl"/>
+      <div className="profile-main">
+        <div className="profile-name-row"><h1>{user.username}</h1><button className="secondary-button" onClick={onEdit}>Edit profile</button></div>
+        <div className="profile-stats"><span><strong>{counts.postCount}</strong> posts</span>
+          <button onClick={()=>onOpenList("followers")}><strong>{counts.followerCount}</strong> followers</button>
+          <button onClick={()=>onOpenList("following")}><strong>{counts.followingCount}</strong> following</button>
+        </div>
+        <strong>{user.display_name}</strong><p>{user.bio||"Share a little about yourself."}</p>
+      </div>
+    </div>
+    <div className="profile-tabs"><span className="selected"><span className="profile-grid-icon">▦</span> POSTS</span><span>REPLIES</span></div>
+    {own.length===0?<div className="empty-state"><MessageSquareText size={25}/><h3>No posts yet</h3><p>Your posts will be collected here.</p></div>:
+      <div className="profile-post-grid">{own.map(item=><button className="profile-post-tile" key={item.id} onClick={()=>onOpenPost(item.id)}><span>{item.content}</span><small><Heart size={13}/>{item.likeCount}<MessageCircle size={13}/>{item.commentCount}</small></button>)}</div>}
   </div>;
+}
+
+function FollowerListModal({userId,kind,onClose,onOpenProfile,onFollow}:{
+  userId:string;kind:"followers"|"following";onClose:()=>void;onOpenProfile:(id:string)=>void;onFollow:(id:string)=>void;
+}) {
+  const [users,setUsers]=useState<Array<Record<string,unknown>>>([]);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    let alive=true;
+    void api<{users:Array<Record<string,unknown>>}>("/users/"+userId+"/"+kind)
+      .then(result=>{if(alive)setUsers(result.users);})
+      .catch(()=>{if(alive)setUsers([]);})
+      .finally(()=>{if(alive)setLoading(false);});
+    return()=>{alive=false;};
+  },[userId,kind]);
+  return <Modal title={kind==="followers"?"Followers":"Following"} onClose={onClose}>
+    <div className="follower-modal-list">
+      {loading?<div className="post-detail-loading"><LoaderCircle size={20} className="spin"/> Loading people…</div>:
+        users.length?users.map(person=><div className="follower-modal-row" key={String(person.id)}>
+          <button className="follower-person" onClick={()=>onOpenProfile(String(person.id))}><Avatar name={String(person.displayName||person.username)} src={person.avatarUrl?String(person.avatarUrl):null}/><span><strong>{String(person.username)}</strong><small>{String(person.displayName||"")}</small></span></button>
+          <button className="secondary-button" onClick={()=>onFollow(String(person.id))}>{person.following?"Following":"Follow"}</button>
+        </div>):<p className="muted small">No {kind} yet.</p>}
+    </div>
+  </Modal>;
 }
 
 function SettingsPage({ providers, catalog, usage, onSaved, onDeleted }: {
