@@ -10,9 +10,9 @@ import { isWorldMember,isWorldOwner,canAccessConversation,canReadPost } from "./
 import { getRelationships } from "./relationships.js";
 import { searchMemories } from "./memory.js";
 import { getUserProgression,awardExperience } from "./progression.js";
-import { modelRouting,saveModelRouting } from "./ai.js";
+import { modelRouting,saveModelRouting,generateWithAI } from "./ai.js";
 import { ensureGodfatherForWorld,sendGodfatherIntro } from "./godfather.js";
-import { ensureCharacterSoul } from "./souls.js";
+import { ensureCharacterSoul,resetCharacterSoul } from "./souls.js";
 
 export const extendedRouter=Router();
 extendedRouter.use(requireAuth);
@@ -590,3 +590,157 @@ extendedRouter.post("/notifications/read",(req,res)=>{
   db.prepare("UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL").run(now(),userId);
   res.json({read:true});
 });
+function resetWorldProgress(worldId:string,userId:string) {
+  const row=db.prepare("SELECT snapshot_json AS snapshot FROM world_initial_snapshots WHERE world_id=?").get(worldId) as {snapshot:string}|undefined;
+  if(!row)throw new Error("This world has no initial snapshot yet and cannot be safely reset.");
+  const snapshot=JSON.parse(row.snapshot) as {
+    world:{name:string;description:string;scenario:string;currentDate:string;currentTime:string;dayNumber:number;paused:number;timeScale:number};
+    characters:Array<{id:string;name:string;username:string;bio:string;avatarUrl:string|null;kind:string;personality:string;socialLinks?:string;role:string;localContext:string}>;
+    relationships:Array<{characterId:string;targetId:string;friendship:number;trust:number;affection:number;attraction:number;respect:number;loyalty:number;rivalry:number;label:string}>;
+    autonomy:Array<Record<string,unknown>>;
+  };
+  const characterIds=new Set(snapshot.characters.map(item=>item.id));
+  const stamp=now();
+  db.transaction(()=>{
+    db.prepare("DELETE FROM posts WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM stories WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM conversations WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM social_events WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM character_memories WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM character_relationships WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM character_autonomy WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM character_observations WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM character_social_actions WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM character_souls WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM character_moderation WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM character_promotions WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM world_rumours WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM godfather_action_logs WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM profile_views WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM world_random_events WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM world_savepoints WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM activities WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM fictional_investigations WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM world_milestones WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM experience_transactions WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM character_progression WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM world_tick_records WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM character_posts WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM character_story_items WHERE world_id=?").run(worldId);
+    db.prepare("DELETE FROM world_characters WHERE world_id=?").run(worldId);
+    db.prepare('UPDATE worlds SET name=?,description=?,scenario_json=?,"current_date"=?,"current_time"=?,day_number=?,paused=?,time_scale=?,updated_at=? WHERE id=?')
+      .run(snapshot.world.name,snapshot.world.description,snapshot.world.scenario,snapshot.world.currentDate,snapshot.world.currentTime,snapshot.world.dayNumber,snapshot.world.paused,snapshot.world.timeScale,stamp,worldId);
+    const insertMember=db.prepare("INSERT INTO world_characters (world_id,character_id,role,local_context_json,joined_at) VALUES(?,?,?,?,?)");
+    for(const character of snapshot.characters){
+      if(!characterIds.has(character.id))continue;
+      db.prepare("UPDATE characters SET name=?,username=?,bio=?,avatar_url=?,kind=?,personality_json=?,social_links_json=?,updated_at=? WHERE id=? AND owner_id=?")
+        .run(character.name,character.username,character.bio,character.avatarUrl,character.kind,character.personality,character.socialLinks??"{}",stamp,character.id,userId);
+      insertMember.run(worldId,character.id,character.role,character.localContext??"{}",stamp);
+    }
+    const insertRelation=db.prepare("INSERT INTO character_relationships (world_id,character_id,target_id,friendship,trust,affection,attraction,respect,loyalty,rivalry,label,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
+    for(const relation of snapshot.relationships){
+      insertRelation.run(worldId,relation.characterId,relation.targetId,relation.friendship,relation.trust,relation.affection,relation.attraction,relation.respect,relation.loyalty,relation.rivalry,relation.label,stamp);
+    }
+    const autonomyKeys=["sociability","initiative","posting_frequency","comment_frequency","messaging_frequency","group_participation","preferred_topics_json","quiet_start","quiet_end","last_proactive_at","enabled"];
+    const insertAutonomy=db.prepare("INSERT OR REPLACE INTO character_autonomy (world_id,character_id,sociability,initiative,posting_frequency,comment_frequency,messaging_frequency,group_participation,preferred_topics_json,quiet_start,quiet_end,last_proactive_at,enabled,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    for(const item of snapshot.autonomy){
+      if(!characterIds.has(String(item.character_id)))continue;
+      insertAutonomy.run(worldId,String(item.character_id),...autonomyKeys.map(key=>item[key]??null),stamp);
+    }
+    const eventAt=new Date(Date.parse(snapshot.world.currentDate+"T"+snapshot.world.currentTime+":00.000Z")+8*3600000).toISOString().slice(0,16);
+    db.prepare("INSERT INTO world_event_state (world_id,next_event_at,enabled,last_event_id,updated_at) VALUES(?,?,1,NULL,?) ON CONFLICT(world_id) DO UPDATE SET next_event_at=excluded.next_event_at,enabled=1,last_event_id=NULL,updated_at=excluded.updated_at")
+      .run(worldId,eventAt,stamp);
+  })();
+  for(const character of snapshot.characters) resetCharacterSoul(worldId,character.id,userId);
+  const godfather=ensureGodfatherForWorld(userId,worldId);
+  const conversationId=sendGodfatherIntro(userId,worldId,godfather);
+  return {worldId,characterCount:snapshot.characters.length,conversationId};
+}
+
+extendedRouter.patch("/worlds/:id",(req,res)=>{
+  const userId=authenticatedId(req);
+  if(!isWorldOwner(req.params.id,userId))return res.status(404).json({error:"World not found."});
+  const parsed=z.object({
+    name:z.string().trim().min(2).max(80).optional(),
+    description:z.string().trim().max(5000).optional(),
+    setting:z.string().max(200).optional(),
+    genre:z.string().max(120).optional(),
+    timePeriod:z.string().max(120).optional()
+  }).refine(value=>Object.values(value).some(item=>item!==undefined)).safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:"Add at least one valid world field."});
+  const world=db.prepare("SELECT name,description,scenario_json AS scenario FROM worlds WHERE id=?").get(req.params.id) as {name:string;description:string;scenario:string};
+  const scenario=JSON.parse(world.scenario) as Record<string,unknown>;
+  if(parsed.data.setting!==undefined)scenario.setting=parsed.data.setting;
+  if(parsed.data.genre!==undefined)scenario.genre=parsed.data.genre;
+  if(parsed.data.timePeriod!==undefined)scenario.timePeriod=parsed.data.timePeriod;
+  const name=parsed.data.name??world.name,description=parsed.data.description??world.description;
+  scenario.name=name;scenario.description=description;
+  db.prepare("UPDATE worlds SET name=?,description=?,scenario_json=?,updated_at=? WHERE id=?")
+    .run(name,description,JSON.stringify(scenario),now(),req.params.id);
+  res.json({world:{id:req.params.id,name,description,scenario}});
+});
+extendedRouter.delete("/worlds/:id",(req,res)=>{
+  const userId=authenticatedId(req);
+  if(!isWorldOwner(req.params.id,userId))return res.status(404).json({error:"World not found."});
+  db.prepare("DELETE FROM worlds WHERE id=? AND owner_id=?").run(req.params.id,userId);
+  db.pragma("wal_checkpoint(FULL)");
+  res.json({deleted:true});
+});
+extendedRouter.post("/worlds/:id/reset",(req,res)=>{
+  const userId=authenticatedId(req);
+  if(!isWorldOwner(req.params.id,userId))return res.status(404).json({error:"World not found."});
+  try{
+    const result=resetWorldProgress(req.params.id,userId);
+    db.pragma("wal_checkpoint(FULL)");
+    res.json({reset:true,...result});
+  }catch(error){res.status(400).json({error:error instanceof Error?error.message:"Could not reset the world."});}
+});
+extendedRouter.delete("/worlds/:id/characters/:characterId",(req,res)=>{
+  const userId=authenticatedId(req);
+  if(!isWorldOwner(req.params.id,userId))return res.status(404).json({error:"World not found."});
+  const character=db.prepare("SELECT id,username FROM characters WHERE id=? AND owner_id=? AND EXISTS(SELECT 1 FROM world_characters WHERE world_id=? AND character_id=characters.id)")
+    .get(req.params.characterId,userId,req.params.id) as {id:string;username:string}|undefined;
+  if(!character)return res.status(404).json({error:"Character not found."});
+  if(character.username.toLowerCase()==="godfather")return res.status(400).json({error:"Godfather cannot be removed from a world."});
+  db.transaction(()=>{
+    const postIds=db.prepare("SELECT id FROM posts WHERE world_id=? AND actor_type='character' AND actor_id=?").all(req.params.id,character.id) as Array<{id:string}>;
+    for(const item of postIds)db.prepare("DELETE FROM posts WHERE id=?").run(item.id);
+    db.prepare("DELETE FROM conversations WHERE world_id=? AND id IN (SELECT cm.conversation_id FROM conversation_members cm WHERE cm.actor_type='character' AND cm.actor_id=?)").run(req.params.id,character.id);
+    db.prepare("DELETE FROM character_souls WHERE world_id=? AND character_id=?").run(req.params.id,character.id);
+    db.prepare("DELETE FROM character_memories WHERE world_id=? AND character_id=?").run(req.params.id,character.id);
+    db.prepare("DELETE FROM character_relationships WHERE world_id=? AND (character_id=? OR target_id=?)").run(req.params.id,character.id,"character:"+character.id);
+    db.prepare("DELETE FROM character_autonomy WHERE world_id=? AND character_id=?").run(req.params.id,character.id);
+    db.prepare("DELETE FROM character_moderation WHERE world_id=? AND character_id=?").run(req.params.id,character.id);
+    db.prepare("DELETE FROM character_promotions WHERE world_id=? AND character_id=?").run(req.params.id,character.id);
+    db.prepare("DELETE FROM profile_views WHERE world_id=? AND viewer_type='character' AND viewer_id=?").run(req.params.id,character.id);
+    db.prepare("DELETE FROM world_characters WHERE world_id=? AND character_id=?").run(req.params.id,character.id);
+  })();
+  res.json({removed:true});
+});
+extendedRouter.post("/worlds/:id/characters/generate",async(req,res)=>{
+  const userId=authenticatedId(req);
+  if(!isWorldOwner(req.params.id,userId))return res.status(404).json({error:"World not found."});
+  const parsed=z.object({prompt:z.string().trim().min(4).max(1200)}).safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:"Describe the character you want to add."});
+  const world=db.prepare("SELECT name,description,scenario_json AS scenario FROM worlds WHERE id=?").get(req.params.id) as {name:string;description:string;scenario:string};
+  try{
+    const generated=await generateWithAI(userId,"personality_generation",[
+      {role:"system",content:"Create one nuanced fictional social-media character. Return JSON only: {name,username,bio,personality,traits:[string]}. Make them distinct, socially plausible and internally consistent. Do not use real people's private data."},
+      {role:"user",content:"World: "+world.name+"\nScenario: "+world.description+"\nWorld context: "+world.scenario.slice(0,2800)+"\nCharacter request: "+parsed.data.prompt}
+    ],true);
+    const clean=generated.content.trim().replace(/^[\x60]{3}(?:json)?\s*/i,"").replace(/\s*[\x60]{3}$/,"");
+    const model=JSON.parse(clean.slice(clean.indexOf("{"),clean.lastIndexOf("}")+1)) as {name:string;username:string;bio:string;personality:string;traits:string[]};
+    const name=model.name.trim().slice(0,80),username=model.username.trim().replace(/[^A-Za-z0-9_.]/g,"").slice(0,30).toLowerCase();
+    if(!name||username.length<2)throw new Error("The model did not return a valid character identity.");
+    if(db.prepare("SELECT 1 FROM characters WHERE owner_id=? AND lower(username)=lower(?)").get(userId,username))throw new Error("The generated username already exists. Try a more specific prompt.");
+    const id=newId(),stamp=now(),personality=JSON.stringify({description:model.personality,traits:model.traits??[]});
+    db.prepare("INSERT INTO characters (id,owner_id,name,username,bio,kind,personality_json,created_at,updated_at) VALUES(?,?,?,?,?,'original',?,?,?)")
+      .run(id,userId,name,username,model.bio.slice(0,280),personality,stamp,stamp);
+    db.prepare("INSERT INTO world_characters (world_id,character_id,role,local_context_json,joined_at) VALUES(?,?,'main',?,?)")
+      .run(req.params.id,id,JSON.stringify({userPrompt:parsed.data.prompt}),stamp);
+    db.prepare("INSERT INTO character_autonomy (world_id,character_id,updated_at) VALUES(?,?,?)").run(req.params.id,id,stamp);
+    ensureCharacterSoul(req.params.id,id,userId);
+    res.status(201).json({character:{id,name,username,bio:model.bio,personality:JSON.parse(personality),role:"main"}});
+  }catch(error){res.status(400).json({error:error instanceof Error?error.message:"Character generation failed."});}
+});
+
