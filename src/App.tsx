@@ -864,7 +864,7 @@ function HomePage(props: {
         {props.posts.map(item => <article className="post" key={item.id}>
           <div className="post-head">
             <Avatar src={item.avatarUrl} name={item.displayName} />
-            <div className="post-author"><strong>{item.username}</strong><span>{item.displayName} · {timeAgo(item.createdAt)}</span></div>
+            <div className="post-author"><strong>{item.username}{Boolean(item.hacked)&&<span className="hacked-badge"><ShieldCheck size={11}/> HACKED</span>}</strong><span>{item.displayName} · {timeAgo(item.createdAt)}</span></div>
   
           </div>
           <p className="post-copy" onDoubleClick={() => props.toggleLike(item)}>{item.content}</p>
@@ -1484,7 +1484,7 @@ function PostDetailModal({postId,onClose,onShare,notify}:{
   }
   return <Modal title="Post" onClose={onClose}>
     {loading&&!detail?<div className="post-detail-loading"><LoaderCircle size={22} className="spin"/> Loading post…</div>:detail&&<>
-      <div className="post-detail-author"><Avatar src={detail.post.avatarUrl} name={detail.post.displayName}/><div><strong>@{detail.post.username}</strong><span>{detail.post.displayName} · {timeAgo(detail.post.createdAt)}</span></div></div>
+      <div className="post-detail-author"><Avatar src={detail.post.avatarUrl} name={detail.post.displayName}/><div><strong>@{detail.post.username}{Boolean(detail.post.hacked)&&<span className="hacked-badge"><ShieldCheck size={11}/> HACKED</span>}</strong><span>{detail.post.displayName} · {timeAgo(detail.post.createdAt)}</span></div></div>
       <p className="post-detail-copy">{detail.post.content}</p>
       <div className="post-detail-actions">
         <button className={detail.post.liked?"liked":""} onClick={()=>void like()}><Heart size={18} fill={detail.post.liked?"currentColor":"none"}/>{detail.post.likeCount}</button>
@@ -1516,7 +1516,7 @@ function ProfileDetailModal({userId,onClose,onOpenPost,onMessage}:{
   return <Modal title="Profile" onClose={onClose}>
     {loading?<div className="post-detail-loading"><LoaderCircle size={22} className="spin"/> Loading profile…</div>:!detail?<p className="muted small">This account could not be opened.</p>:<>
       <div className="profile-detail-head"><Avatar src={detail.user.avatarUrl} name={detail.user.displayName} size="xl"/><div><h2>{detail.user.username}</h2><strong>{detail.user.displayName}</strong><p>{detail.user.bio||"No bio added yet."}</p><span>{detail.user.postCount} posts</span><button className="primary-button" onClick={()=>{onClose();onMessage(detail.user.id,detail.user.displayName);}}><MessageCircle size={15}/> Message</button></div></div>
-      <div className="profile-detail-posts"><strong>Posts</strong>{detail.posts.length?detail.posts.map(item=><button key={item.id} onClick={()=>onOpenPost(item.id)}><span>{item.content}</span><small>{item.likeCount} likes · {item.commentCount} comments</small><ArrowUpRight size={15}/></button>):<p className="muted small">No posts available.</p>}</div>
+      <div className="profile-detail-posts"><strong>Posts</strong>{detail.posts.length?detail.posts.map(item=><button key={item.id} onClick={()=>onOpenPost(item.id)}><span>{item.content}</span><small>{Boolean(item.hacked)&&<span className="hacked-badge"><ShieldCheck size={10}/> HACKED · </span>}{item.likeCount} likes · {item.commentCount} comments</small><ArrowUpRight size={15}/></button>):<p className="muted small">No posts available.</p>}</div>
     </>}
   </Modal>;
 }
