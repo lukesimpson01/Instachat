@@ -662,7 +662,14 @@ function resetWorldProgress(worldId:string,userId:string) {
     db.prepare("INSERT INTO world_event_state (world_id,next_event_at,enabled,last_event_id,updated_at) VALUES(?,?,1,NULL,?) ON CONFLICT(world_id) DO UPDATE SET next_event_at=excluded.next_event_at,enabled=1,last_event_id=NULL,updated_at=excluded.updated_at")
       .run(worldId,eventAt,stamp);
   })();
-  for(const character of snapshot.characters) resetCharacterSoul(worldId,character.id,userId);
+  for(const character of snapshot.characters) {
+    resetCharacterSoul(worldId,character.id,userId);
+    if(character.role==="main"){
+      const viewedAt=now();
+      db.prepare("INSERT INTO profile_views (target_user_id,world_id,viewer_type,viewer_id,first_viewed_at,last_viewed_at) VALUES(?,?,'character',?,?,?) ON CONFLICT(target_user_id,world_id,viewer_type,viewer_id) DO UPDATE SET last_viewed_at=excluded.last_viewed_at")
+        .run(userId,worldId,character.id,viewedAt,viewedAt);
+    }
+  }
   const godfather=ensureGodfatherForWorld(userId,worldId);
   const conversationId=sendGodfatherIntro(userId,worldId,godfather);
   return {worldId,characterCount:snapshot.characters.length,conversationId};
