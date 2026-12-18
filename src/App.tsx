@@ -803,6 +803,10 @@ export default function App() {
         <div className="create-post-footer"><span>{composer.length}/400</span><button className="primary-button" disabled={!composer.trim()}>Share</button></div>
       </form>
     </Modal>}
+    {worldManager&&<WorldManagerModal world={worldManager} busy={worldManagerBusy} characters={characters}
+      onClose={()=>setWorldManager(null)} onSave={updateManagedWorld} onReset={()=>void resetManagedWorld()}
+      onDelete={()=>void deleteManagedWorld()} onRemoveCharacter={id=>void removeManagedCharacter(id)}
+      onAddCharacter={id=>void addManagedCharacter(id)} onGenerateCharacter={prompt=>void generateManagedCharacter(prompt)} />}
     {showCreateWorld && <Modal title="Create a world" onClose={() => setShowCreateWorld(false)}>
       <form className="stack-form" onSubmit={createWorld}>
         <label>World name<input name="name" required minLength={2} maxLength={80} placeholder="Northwood University" /></label>
@@ -1618,6 +1622,63 @@ function ProfileDetailModal({userId,onClose,onOpenPost,onMessage}:{
       <div className="profile-detail-head"><Avatar src={detail.user.avatarUrl} name={detail.user.displayName} size="xl"/><div><h2>{detail.user.username}</h2><strong>{detail.user.displayName}</strong><p>{detail.user.bio||"No bio added yet."}</p><span>{detail.user.postCount} posts</span><button className="primary-button" onClick={()=>{onClose();onMessage(detail.user.id,detail.user.displayName);}}><MessageCircle size={15}/> Message</button></div></div>
       <div className="profile-detail-posts"><strong>Posts</strong>{detail.posts.length?detail.posts.map(item=><button key={item.id} onClick={()=>onOpenPost(item.id)}><span>{item.content}</span><small>{Boolean(item.hacked)&&<span className="hacked-badge"><ShieldCheck size={10}/> HACKED · </span>}{item.likeCount} likes · {item.commentCount} comments</small><ArrowUpRight size={15}/></button>):<p className="muted small">No posts available.</p>}</div>
     </>}
+  </Modal>;
+}
+
+function WorldManagerModal({world,busy,characters,onClose,onSave,onReset,onDelete,onRemoveCharacter,onAddCharacter,onGenerateCharacter}:{
+  world:WorldManagerData;busy:boolean;characters:Character[];
+  onClose:()=>void;onSave:(event:FormEvent<HTMLFormElement>)=>void;
+  onReset:()=>void;onDelete:()=>void;onRemoveCharacter:(id:string)=>void;onAddCharacter:(id:string)=>void;onGenerateCharacter:(prompt:string)=>void;
+}) {
+  const [libraryId,setLibraryId]=useState("");
+  const [newCharacterPrompt,setNewCharacterPrompt]=useState("");
+  const used=new Set(world.characters.map(item=>item.id));
+  const available=characters.filter(item=>!used.has(item.id));
+  const scenario=world.scenario??{};
+  return <Modal title="Manage world" onClose={onClose}>
+    <div className="world-manager-modal">
+      <form className="stack-form" onSubmit={onSave}>
+        <span className="eyebrow">WORLD SETTINGS</span>
+        <label>World name<input name="name" defaultValue={world.name} required maxLength={80}/></label>
+        <label>Scenario<textarea name="description" defaultValue={world.description} rows={5} maxLength={5000}/></label>
+        <div className="form-row">
+          <label>Setting<input name="setting" defaultValue={String(scenario.setting??"")}/></label>
+          <label>Genre<input name="genre" defaultValue={String(scenario.genre??"")}/></label>
+        </div>
+        <label>Time period<input name="timePeriod" defaultValue={String(scenario.timePeriod??"")}/></label>
+        <button className="primary-button full-width" disabled={busy}>Save world details</button>
+      </form>
+      <div className="world-manager-section">
+        <div className="section-subheading"><h3>Characters in this world</h3><span>{world.characters.length}</span></div>
+        <div className="world-manager-character-list">
+          {world.characters.map(character=><div className="world-manager-character" key={character.id}>
+            <Avatar name={character.name} src={character.avatarUrl} size="sm"/>
+            <span><strong>{character.name}</strong><small>@{character.username} · {character.role}</small></span>
+            {character.username.toLowerCase()!=="godfather"&&<button className="icon-button danger-hover" disabled={busy} title="Remove from this world" onClick={()=>{if(window.confirm("Remove "+character.name+" from this world?"))onRemoveCharacter(character.id);}}><X size={16}/></button>}
+          </div>)}
+        </div>
+        {available.length>0&&<div className="world-manager-add-row">
+          <select value={libraryId} onChange={event=>setLibraryId(event.target.value)}>
+            <option value="">Add from character library…</option>
+            {available.map(character=><option key={character.id} value={character.id}>{character.name} · @{character.username}</option>)}
+          </select>
+          <button className="secondary-button" disabled={busy||!libraryId} onClick={()=>onAddCharacter(libraryId)}>Add</button>
+        </div>}
+        <div className="world-manager-generate">
+          <label>Generate a new character from a prompt<textarea value={newCharacterPrompt} onChange={event=>setNewCharacterPrompt(event.target.value)} maxLength={1200} rows={3} placeholder="A stranger who goes viral after posting about…"/></label>
+          <button className="secondary-button" disabled={busy||newCharacterPrompt.trim().length<4} onClick={()=>{onGenerateCharacter(newCharacterPrompt.trim());setNewCharacterPrompt("");}}><Sparkles size={14}/> Generate and add</button>
+        </div>
+      </div>
+      <div className="world-manager-danger">
+        <div><strong>Restart world</strong><small>Restore the original setting, cast, relationships and day one. All progress is removed.</small></div>
+        <button className="secondary-button danger-button" disabled={busy} onClick={()=>{if(window.confirm("Restart this entire world from its original generation? All posts, reactions, DMs, memories and progress in this world will be reset."))onReset();}}>Restart progress</button>
+      </div>
+      <div className="world-manager-danger">
+        <div><strong>Delete world</strong><small>Permanently remove this world and its saved social history.</small></div>
+        <button className="secondary-button danger-button" disabled={busy} onClick={()=>{if(window.confirm("Permanently delete "+world.name+"? This cannot be undone."))onDelete();}}>Delete world</button>
+      </div>
+      {busy&&<p className="muted small"><LoaderCircle size={14} className="spin"/> Saving changes…</p>}
+    </div>
   </Modal>;
 }
 
