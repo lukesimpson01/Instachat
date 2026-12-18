@@ -948,3 +948,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .ring-outer,.world-transition-orbit,.world-transition-avatar,.world-transition-progress span { animation:none!important; }
   .world-transition-panel { transition:none!important; }
 }
+
+.page-transition-shell { min-width:0; min-height:100%; width:100%; }
+@media (min-width:761px) {
+  .page-transition-shell { min-height:100vh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-transition-shell { animation:none!important; }
+}
