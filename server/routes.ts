@@ -506,7 +506,7 @@ router.post("/characters", (req, res) => {
     username: z.string().trim().min(2).max(30).regex(/^[a-zA-Z0-9_.]+$/),
     bio: z.string().max(280).default(""),
     personality: z.string().max(1800).default(""),
-    socialLinks:z.object({instagram:z.string().url().max(500).optional().or(z.literal("")),tiktok:z.string().url().max(500).optional().or(z.literal(""))}).optional().default({}),
+    socialLinks:z.object({instagram:z.string().url().max(500).refine(value=>["instagram.com","www.instagram.com"].includes(new URL(value).hostname.toLowerCase()),"Use a public Instagram profile URL.").optional().or(z.literal("")),tiktok:z.string().url().max(500).refine(value=>["tiktok.com","www.tiktok.com","m.tiktok.com"].includes(new URL(value).hostname.toLowerCase()),"Use a public TikTok profile URL.").optional().or(z.literal(""))}).optional().default({}),
     avatarUrl: z.string().url().max(1000).optional()
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Check the character name, username and profile details." });
