@@ -571,6 +571,13 @@ router.post("/conversations", (req, res) => {
     if(!character || (character.ownerId!==userId && (!parsed.data.worldId || !isWorldMember(parsed.data.worldId,userId) || !db.prepare("SELECT 1 FROM world_characters WHERE world_id=? AND character_id=?").get(parsed.data.worldId,recipientId)))) return res.status(404).json({error:"Character not found."});
   }
   if (parsed.data.worldId && !db.prepare("SELECT id FROM worlds WHERE id=? AND owner_id=?").get(parsed.data.worldId, userId)) return res.status(404).json({ error: "World not found." });
+  if(recipientType==="character"&&parsed.data.worldId){
+    promoteCharacter(parsed.data.worldId,recipientId,userId,"was contacted directly by the user and became part of an ongoing DM storyline");
+    ensureCharacterSoul(parsed.data.worldId,recipientId,userId);
+    const viewedAt=now();
+    db.prepare("INSERT INTO profile_views (target_user_id,world_id,viewer_type,viewer_id,first_viewed_at,last_viewed_at) VALUES(?,?,'character',?,?,?) ON CONFLICT(target_user_id,world_id,viewer_type,viewer_id) DO UPDATE SET last_viewed_at=excluded.last_viewed_at")
+      .run(userId,parsed.data.worldId,recipientId,viewedAt,viewedAt);
+  }
   const existing=db.prepare(`SELECT c.id FROM conversations c
     JOIN conversation_members me ON me.conversation_id=c.id AND me.actor_type='user' AND me.actor_id=?
     JOIN conversation_members recipient ON recipient.conversation_id=c.id AND recipient.actor_type=? AND recipient.actor_id=?
