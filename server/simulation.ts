@@ -163,7 +163,7 @@ export async function runAutonomousWorldTick(worldId:string) {
   let posts=0,messages=0;
   for(const rowCharacter of characters) {
     if(actionCount>=maxActions) break;
-    if(!rowCharacter.enabled||rowCharacter.moderation==="muted"||isWithinQuietHours(rowCharacter.quietStart,rowCharacter.quietEnd)) continue;
+    if(!rowCharacter.enabled||isWithinQuietHours(rowCharacter.quietStart,rowCharacter.quietEnd)) continue;
     const character:WorldCharacter={
       id:rowCharacter.id,name:rowCharacter.name,username:rowCharacter.username,bio:rowCharacter.bio,
       personality:rowCharacter.personality,sociability:rowCharacter.sociability,initiative:rowCharacter.initiative,
@@ -171,7 +171,7 @@ export async function runAutonomousWorldTick(worldId:string) {
       preferredTopics:rowCharacter.preferredTopics,lastPostAt:rowCharacter.lastPostAt,
       lastProactiveAt:rowCharacter.lastProactiveAt,enabled:rowCharacter.enabled
     };
-    if(elapsedHours(character.lastPostAt)>=postingInterval(character.postingFrequency,globalFrequency)) {
+    if(rowCharacter.moderation!=="muted"&&elapsedHours(character.lastPostAt)>=postingInterval(character.postingFrequency,globalFrequency)) {
       if(await createAutonomousPost({ownerId:world.ownerId,worldId,character,worldName:world.name,worldDescription:world.description})) { posts++; actionCount++; }
     }
     const dmEnabled=settings.proactiveDMs!==false&&userSettings.proactiveDMs!==false&&character.initiative>=35;
