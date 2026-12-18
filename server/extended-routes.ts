@@ -714,7 +714,13 @@ extendedRouter.delete("/worlds/:id/characters/:characterId",(req,res)=>{
     const postIds=db.prepare("SELECT id FROM posts WHERE world_id=? AND actor_type='character' AND actor_id=?").all(req.params.id,character.id) as Array<{id:string}>;
     for(const item of postIds)db.prepare("DELETE FROM posts WHERE id=?").run(item.id);
     db.prepare("DELETE FROM conversations WHERE world_id=? AND id IN (SELECT cm.conversation_id FROM conversation_members cm WHERE cm.actor_type='character' AND cm.actor_id=?)").run(req.params.id,character.id);
+    db.prepare("DELETE FROM character_posts WHERE world_id=? AND character_id=?").run(req.params.id,character.id);
+    db.prepare("DELETE FROM character_story_items WHERE world_id=? AND character_id=?").run(req.params.id,character.id);
+    db.prepare("DELETE FROM character_post_comments WHERE post_id IN (SELECT id FROM character_posts WHERE world_id=? AND character_id=?)").run(req.params.id,character.id);
     db.prepare("DELETE FROM character_souls WHERE world_id=? AND character_id=?").run(req.params.id,character.id);
+    db.prepare("DELETE FROM social_event_deliveries WHERE character_id=? AND event_id IN (SELECT id FROM social_events WHERE world_id=?)").run(character.id,req.params.id);
+    db.prepare("DELETE FROM character_observations WHERE world_id=? AND character_id=?").run(req.params.id,character.id);
+    db.prepare("DELETE FROM character_social_actions WHERE world_id=? AND character_id=?").run(req.params.id,character.id);
     db.prepare("DELETE FROM character_memories WHERE world_id=? AND character_id=?").run(req.params.id,character.id);
     db.prepare("DELETE FROM character_relationships WHERE world_id=? AND (character_id=? OR target_id=?)").run(req.params.id,character.id,"character:"+character.id);
     db.prepare("DELETE FROM character_autonomy WHERE world_id=? AND character_id=?").run(req.params.id,character.id);
