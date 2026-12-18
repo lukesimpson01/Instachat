@@ -541,34 +541,40 @@ extendedRouter.post("/assets/upload",async(req,res)=>{
   const userId=authenticatedId(req);
   const parsed=z.object({
     mimeType:z.enum(["image/jpeg","image/png","image/webp"]),
-    dataBase64:z.string().min(1).max(940000),
-    targetType:z.enum(["user","character"]).default("user"),
+    dataBase64:z.string().min(1).max(2800000),
+    targetType:z.enum(["user","character","post"]).default("user"),
     targetId:z.string().optional(),
     attribution:z.string().max(500).optional()
   }).safeParse(req.body);
-  if(!parsed.success) return res.status(400).json({error:"Upload a JPEG, PNG or WebP image under 700 KB."});
-  if(parsed.data.targetType==="character"&&!parsed.data.targetId) return res.status(400).json({error:"Choose a character for this avatar."});
+  if(!parsed.success)return res.status(400).json({error:"Upload a JPEG, PNG or WebP image under 2 MB."});
+  if(parsed.data.targetType!=="user"&&!parsed.data.targetId)return res.status(400).json({error:"Choose content for this image."});
+  if(parsed.data.targetType==="character"){
+    const exists=db.prepare("SELECT 1 FROM characters WHERE id=? AND owner_id=?").get(parsed.data.targetId,userId);
+    if(!exists)return res.status(404).json({error:"Character not found."});
+  }
+  if(parsed.data.targetType==="post"){
+    const exists=db.prepare("SELECT 1 FROM posts WHERE id=? AND owner_id=?").get(parsed.data.targetId,userId);
+    if(!exists)return res.status(404).json({error:"Post not found."});
+  }
   const buffer=Buffer.from(parsed.data.dataBase64.replace(/^data:[^,]+,/,""),"base64");
-  if(buffer.length<16||buffer.length>700*1024) return res.status(413).json({error:"Image must be under 700 KB."});
+  if(buffer.length<16||buffer.length>2*1024*1024)return res.status(413).json({error:"Image must be under 2 MB."});
   const isJpeg=buffer[0]===0xff&&buffer[1]===0xd8&&buffer[2]===0xff;
   const isPng=buffer.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
   const isWebp=buffer.toString("ascii",0,4)==="RIFF"&&buffer.toString("ascii",8,12)==="WEBP";
-  if((parsed.data.mimeType==="image/jpeg"&&!isJpeg)||(parsed.data.mimeType==="image/png"&&!isPng)||(parsed.data.mimeType==="image/webp"&&!isWebp)) return res.status(400).json({error:"The file content does not match its declared image type."});
-  const assetId=newId();
-  const extension=parsed.data.mimeType==="image/jpeg"?".jpg":parsed.data.mimeType==="image/png"?".png":".webp";
+  if((parsed.data.mimeType==="image/jpeg"&&!isJpeg)||(parsed.data.mimeType==="image/png"&&!isPng)||(parsed.data.mimeType==="image/webp"&&!isWebp))return res.status(400).json({error:"The file content does not match its declared image type."});
+  const assetId=newId(),extension=parsed.data.mimeType==="image/jpeg"?".jpg":parsed.data.mimeType==="image/png"?".png":".webp";
   const filename=assetId+extension;
   await mkdir(uploadRoot,{recursive:true});
   await writeFile(resolve(uploadRoot,filename),buffer,{flag:"wx"});
   const stamp=now();
+  const assetType=parsed.data.targetType==="post"?"post_image":"avatar";
   db.prepare("INSERT INTO assets (id,owner_id,asset_type,storage_key,mime_type,size_bytes,attribution,created_at) VALUES(?,?,?,?,?,?,?,?)")
-    .run(assetId,userId,"avatar",filename,parsed.data.mimeType,buffer.length,parsed.data.attribution??null,stamp);
-  const avatarUrl="/uploads/"+filename;
-  if(parsed.data.targetType==="user"||!parsed.data.targetId) db.prepare("UPDATE users SET avatar_url=?,updated_at=? WHERE id=?").run(avatarUrl,stamp,userId);
-  else {
-    const changed=db.prepare("UPDATE characters SET avatar_url=?,updated_at=? WHERE id=? AND owner_id=?").run(avatarUrl,stamp,parsed.data.targetId,userId).changes;
-    if(!changed) { await unlink(resolve(uploadRoot,filename)).catch(()=>undefined);db.prepare("DELETE FROM assets WHERE id=?").run(assetId);return res.status(404).json({error:"Character not found."}); }
-  }
-  res.status(201).json({assetId,url:avatarUrl,sizeBytes:buffer.length});
+    .run(assetId,userId,assetType,filename,parsed.data.mimeType,buffer.length,parsed.data.attribution??null,stamp);
+  const url="/uploads/"+filename;
+  if(parsed.data.targetType==="user")db.prepare("UPDATE users SET avatar_url=?,updated_at=? WHERE id=?").run(url,stamp,userId);
+  else if(parsed.data.targetType==="character")db.prepare("UPDATE characters SET avatar_url=?,updated_at=? WHERE id=? AND owner_id=?").run(url,stamp,parsed.data.targetId,userId);
+  else db.prepare("UPDATE posts SET media_url=?,media_kind='upload',image_prompt=NULL,updated_at=? WHERE id=? AND owner_id=?").run(url,stamp,parsed.data.targetId,userId);
+  res.status(201).json({assetId,url,sizeBytes:buffer.length,assetType});
 });
 extendedRouter.delete("/assets/:id",async(req,res)=>{
   const userId=authenticatedId(req);
