@@ -757,6 +757,8 @@ extendedRouter.post("/worlds/:id/characters/generate",async(req,res)=>{
       .run(req.params.id,id,JSON.stringify({userPrompt:parsed.data.prompt}),stamp);
     db.prepare("INSERT INTO character_autonomy (world_id,character_id,updated_at) VALUES(?,?,?)").run(req.params.id,id,stamp);
     ensureCharacterSoul(req.params.id,id,userId);
+    db.prepare("INSERT INTO profile_views (target_user_id,world_id,viewer_type,viewer_id,first_viewed_at,last_viewed_at) VALUES(?,?,'character',?,?,?) ON CONFLICT(target_user_id,world_id,viewer_type,viewer_id) DO UPDATE SET last_viewed_at=excluded.last_viewed_at")
+      .run(userId,req.params.id,id,stamp,stamp);
     res.status(201).json({character:{id,name,username,bio:model.bio,personality:JSON.parse(personality),role:"main"}});
   }catch(error){res.status(400).json({error:error instanceof Error?error.message:"Character generation failed."});}
 });
