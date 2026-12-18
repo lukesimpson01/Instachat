@@ -5,6 +5,8 @@ import { storeMemory } from "./memory.js";
 import { canReadPost } from "./permissions.js";
 import { enqueueJob } from "./queue.js";
 import { isGodfatherCharacter,runGodfatherReply } from "./godfather.js";
+import { readCharacterSoul } from "./souls.js";
+import { researchText,knowledgeContext } from "./knowledge.js";
 
 const activeReplies = new Set<string>();
 
@@ -196,7 +198,7 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
     try{
       const reply=await runGodfatherReply({
         conversationId,ownerId,characterId:participant.characterId,
-        latestUserMessage:recent[0].content,latestMessageId:recent[0].id,
+        latestUserMessage:recent[0].content,latestMessageId:recent[0].id,latestSharedType:recent[0].sharedType,latestSharedId:recent[0].sharedId,
         history:recent.slice().reverse().map(item=>({senderType:item.senderType,senderId:item.senderId,content:item.content}))
       });
       const content=(reply??"The world is quiet. Tell me what you want to change.").trim().slice(0,1800);
@@ -250,6 +252,9 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
 
   const latestUserMessage = recent[0].content;
   const latestUserMessageId = recent[0].id;
+  if(participant.worldId) await researchText(ownerId,latestUserMessage);
+  const cachedKnowledge=knowledgeContext(ownerId,latestUserMessage);
+  const soulContext=participant.worldId?readCharacterSoul(participant.worldId,participant.characterId):"";
   const sharedContext = buildSharedContext(ownerId,recent);
   const interactionContext = performRequestedPostAction(conversationId,ownerId,participant.characterId,latestUserMessage);
   const searchIntent = getSearchIntent(latestUserMessage);
@@ -270,6 +275,8 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
     "Traits: " + (personality.traits || []).join(", "),
     worldContext,
     memoryContext,
+    soulContext ? "Persistent character soul.md:\\n"+soulContext.slice(0,3200) : "",
+    cachedKnowledge ? "Cached public background knowledge from the hidden world dictionary:\\n"+cachedKnowledge : "",
     sharedContext ? "SHARED CONTENT CONTEXT — these are actual records available in the conversation. Understand their caption and comments, and discuss the full thread naturally:\n"+sharedContext : "",
     interactionContext ? "POST ACTION RESULT — this action was executed by the application, so describe it honestly:\n"+interactionContext : "",
     searchContext ? "VERIFIED SEARCH RESULTS — use only these real matching records. Never invent an account, post, URL or result. The application will attach clickable result cards after your reply:\n"+searchContext : "",
