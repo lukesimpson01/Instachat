@@ -759,7 +759,7 @@ export default function App() {
     </Modal>}
 
     {storyIndex !== null && stories[storyIndex] && <StoryViewer story={stories[storyIndex]} onClose={() => setStoryIndex(null)}
-      onPrevious={() => setStoryIndex(Math.max(0, storyIndex - 1))} onNext={() => setStoryIndex(Math.min(stories.length - 1, storyIndex + 1))}
+      onPrevious={() => setStoryIndex(Math.max(0, storyIndex - 1))} onNext={() => setStoryIndex(storyIndex >= stories.length - 1 ? null : storyIndex + 1)}
       onReact={async reaction=>{try{await post("/stories/"+stories[storyIndex].id+"/react",{reaction});notify("Story reaction sent.");}catch(err){notify(err instanceof Error?err.message:"Could not react to story.");}}} />}
 
     {showAccountSwitcher && <Modal title="Switch account" onClose={() => setShowAccountSwitcher(false)}>
