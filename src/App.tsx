@@ -811,7 +811,6 @@ export default function App() {
       <form className="stack-form" onSubmit={saveProfile}>
         <label>Username<input name="username" required minLength={3} maxLength={24} pattern="[A-Za-z0-9_.]+" defaultValue={user.username} /></label>
         <label>Name<input name="displayName" required maxLength={60} defaultValue={user.display_name} /></label>
-        {activeWorldId && <label>Age<input name="age" type="number" required min={13} max={120} step={1} defaultValue={user.age ?? ""} /></label>}
         <label>Bio<textarea name="bio" rows={3} maxLength={160} defaultValue={user.bio} /></label>
         <label>Avatar image URL<input name="avatarUrl" type="url" maxLength={1000} defaultValue={user.avatar_url || ""} placeholder="https://..." /></label>
         <label>Upload profile picture<input type="file" accept="image/jpeg,image/png,image/webp" onChange={uploadProfileAvatar} /></label>
