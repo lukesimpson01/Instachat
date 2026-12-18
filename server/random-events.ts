@@ -65,7 +65,7 @@ export async function runRandomWorldEvent(world:WorldEventContext){
     db.prepare("INSERT INTO social_events (id,world_id,actor_type,actor_id,event_type,entity_id,visibility,metadata_json,created_at) VALUES(?,?,'character',?,'post.created',?,'public',?,?)")
       .run(socialEventId,world.id,character.id,postId,JSON.stringify({viral,randomEventId}),stamp);
     enqueueJob("social_event",{eventId:socialEventId},"random-world-post:"+socialEventId);
-    storeMemory({characterId:character.id,worldId:world.id,summary:"I posted publicly during '"+title+"': "+content.slice(0,220),memoryType:"public_post",sourceType:"post",sourceId:postId,importance:viral?.82:.55,privacyScope:"world"});
+    storeMemory({characterId:character.id,worldId:world.id,summary:"I posted publicly during '"+title+"': "+content.slice(0,220),memoryType:"public_post",sourceType:"post",sourceId:postId,importance:viral ? 0.82 : 0.55,privacyScope:"world"});
     return postId;
   }
   function createStranger():CastRow{
