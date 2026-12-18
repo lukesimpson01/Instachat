@@ -33,13 +33,13 @@ type PostRecord = { id:string; ownerId:string; worldId:string|null; content:stri
 
 function recordEvent(input: {
   worldId?: string | null; actorType: string; actorId: string; type: string;
-  entityId?: string | null; visibility?: string; metadata?: Record<string, unknown>;
+  entityId?: string | null; visibility?: string; metadata?: Record<string, unknown>; deferProcessing?:boolean;
 }) {
   const eventId=newId();
   db.prepare("INSERT INTO social_events (id,world_id,actor_type,actor_id,event_type,entity_id,visibility,metadata_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
     .run(eventId, input.worldId ?? null, input.actorType, input.actorId, input.type,
       input.entityId ?? null, input.visibility ?? "public", JSON.stringify(input.metadata ?? {}), now());
-  if(input.worldId && input.actorType==="user" && ["post.created","comment.created","story.published"].includes(input.type)) {
+  if(input.worldId && input.actorType==="user" && !input.deferProcessing && ["post.created","comment.created","story.published"].includes(input.type)) {
     enqueueJob("social_event",{eventId},"social-event:"+eventId);
   }
 }
@@ -213,7 +213,7 @@ router.post("/posts", (req, res) => {
   db.prepare("INSERT INTO posts (id,owner_id,world_id,content,visibility,created_at,updated_at,media_kind,image_prompt) VALUES(?,?,?,?,?,?,?,?,?)")
     .run(id, userId, parsed.data.worldId ?? null, parsed.data.content, parsed.data.visibility, stamp, stamp,
       parsed.data.mediaKind==="none"?null:parsed.data.mediaKind,parsed.data.mediaKind==="prompt"?parsed.data.imagePrompt?.trim()??null:null);
-  recordEvent({ worldId: parsed.data.worldId, actorType: "user", actorId: userId, type: "post.created", entityId: id, visibility: parsed.data.visibility });
+  recordEvent({ worldId: parsed.data.worldId, actorType: "user", actorId: userId, type: "post.created", entityId: id, visibility: parsed.data.visibility, deferProcessing:parsed.data.mediaKind==="upload" });
   res.status(201).json({ id, createdAt: stamp,mediaKind:parsed.data.mediaKind,imagePrompt:parsed.data.imagePrompt??null });
 });
 
