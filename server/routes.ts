@@ -110,7 +110,7 @@ router.get("/feed", (req, res) => {
 router.get("/posts/:id", (req, res) => {
   const userId = authenticatedId(req);
   const postItem = db.prepare(`
-    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,
+    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,
       CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
       CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
       CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
@@ -567,7 +567,7 @@ router.get("/search", (req, res) => {
   const characters = db.prepare("SELECT id,name,username,bio,avatar_url AS avatarUrl FROM characters WHERE owner_id=? AND (name LIKE ? OR username LIKE ?) LIMIT 12").all(userId, needle, needle);
   const worlds = db.prepare("SELECT id,name,description FROM worlds WHERE owner_id=? AND (name LIKE ? OR description LIKE ?) LIMIT 12").all(userId, needle, needle);
   const rawPosts = db.prepare(`
-    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,
+    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,
       CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
       CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
       CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
