@@ -19,7 +19,7 @@ type PostItem = {
   likeCount: number; commentCount: number; liked: number; saved: number; hacked?: number | boolean; mediaUrl?:string|null; imagePrompt?:string|null; mediaKind?:string|null;
 };
 type StoryReplyTarget = { id:string; name:string; username:string };
-type Story = { id: string; ownerId?:string; worldId?:string|null; content: string; background: string; username: string; displayName: string; avatarUrl: string | null; createdAt: string; replyTargets?:StoryReplyTarget[] };
+type Story = { id: string; ownerId?:string; worldId?:string|null; content: string; background: string; username: string; displayName: string; avatarUrl: string | null; createdAt: string; myReaction?:string|null; replyTargets?:StoryReplyTarget[] };
 type World = { id: string; name: string; description: string; dayNumber: number; currentDate: string; currentTime: string; paused: number; characterCount: number };
 type Character = { id: string; name: string; username: string; bio: string; avatarUrl: string | null; kind: string; personality: { description?: string; traits?: string[] }; worldCount: number };
 type Task = { id: string; label: string; weight: number; status: "pending" | "running" | "completed" | "failed"; progress: number; error?: string };
@@ -1849,7 +1849,7 @@ function StoryViewer({ story, onClose, onPrevious, onNext, onReact, onReply, onA
   const advanceRef=useRef(onNext);
   const [reply,setReply]=useState("");
   const [characterId,setCharacterId]=useState(story.replyTargets?.[0]?.id??"");
-  const [liked,setLiked]=useState(false);
+  const [liked,setLiked]=useState(story.myReaction==="like");
   const [reacting,setReacting]=useState(false);
   const [replying,setReplying]=useState(false);
   const [composing,setComposing]=useState(false);
@@ -1857,7 +1857,7 @@ function StoryViewer({ story, onClose, onPrevious, onNext, onReact, onReply, onA
   useEffect(()=>{
     setReply("");
     setCharacterId(story.replyTargets?.[0]?.id??"");
-    setLiked(false);
+    setLiked(story.myReaction==="like");
     setComposing(false);
     void post("/stories/"+story.id+"/view",{}).catch(()=>undefined);
   },[story.id,story.replyTargets]);

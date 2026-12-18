@@ -391,9 +391,7 @@ export async function processSocialEvent(eventId:string) {
         ? visible.content+" "+visible.postContent+" "+(visible.postImagePrompt??"")
         : visible.content;
     const baseScore=attentionScore({character,content:perceptionText,actorId:event.actorId,worldId:event.worldId,eventId:event.id});
-    const hasVisualAttachment=(visible.type==="post"&&(Boolean(visible.mediaUrl)||Boolean(visible.imagePrompt)))
-      ||(visible.type==="comment"&&(Boolean(visible.postMediaUrl)||Boolean(visible.postImagePrompt)));
-    const score=Math.min(1,baseScore+(hasVisualAttachment?0.1:0)+("viral" in visible && visible.viral ? 0.32 : 0));
+    const score=Math.min(1,baseScore+("viral" in visible && visible.viral ? 0.32 : 0));
     db.prepare("UPDATE social_event_deliveries SET attention_score=?,updated_at=? WHERE event_id=? AND character_id=?").run(score,now(),event.id,character.id);
     if(score<.18) {
       db.prepare("UPDATE social_event_deliveries SET status='ignored',updated_at=? WHERE event_id=? AND character_id=?").run(now(),event.id,character.id);

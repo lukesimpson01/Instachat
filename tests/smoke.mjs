@@ -180,6 +180,10 @@ try {
   if (storyUnlike.reacted) throw new Error("Tapping a story Like twice did not remove the reaction.");
   const storyLikeAgain = await call("/api/stories/" + story.id + "/react", { method: "POST", body: { reaction: "like" } });
   if (!storyLikeAgain.reacted) throw new Error("A removed story Like could not be added again.");
+  const storiesAfterLike = await call("/api/stories");
+  if (storiesAfterLike.stories?.find(item => item.id === story.id)?.myReaction !== "like") {
+    throw new Error("The stories feed did not return the current user's selected reaction.");
+  }
   const storyAnalytics = await call("/api/stories/" + story.id + "/analytics");
   if (!storyAnalytics.views?.some(item => item.viewerType === "user" && item.id === me.user.id) ||
       !storyAnalytics.reactions?.some(item => item.username === username)) {

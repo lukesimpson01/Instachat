@@ -41,6 +41,6 @@ describe("social post visual context", () => {
       muted: false,
       imageUnavailable: true
     });
-    expect(parts.some(part => part.type === "text" && part.text.includes("do not invent visual details"))).toBe(true);
+    expect(parts.some(part => part.type === "text" && part.text.toLowerCase().includes("do not invent visual details"))).toBe(true);
   });
 });
