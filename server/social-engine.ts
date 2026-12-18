@@ -94,28 +94,36 @@ function isQuiet(autonomy:ReturnType<typeof getAutonomy>) {
     : time>=autonomy.quiet_start||time<autonomy.quiet_end;
 }
 
-async function decide(character:CharacterRow,event:ReturnType<typeof getVisibleEvent>,score:number) {
+async function decide(character:CharacterRow,event:NonNullable<ReturnType<typeof getVisibleEvent>>,score:number) {
   const personality=JSON.parse(character.personality||"{}") as {description?:string;traits?:string[]};
+  const soul=readCharacterSoul(character.worldId,character.id);
+  const memories=searchMemories({characterId:character.id,worldId:character.worldId,query:event.content+" previous conversations relationships and promises",limit:7});
+  const research=knowledgeContext(character.ownerId,event.content);
   const response=await generateWithAI(character.ownerId,"social_decision",[
     {role:"system",content:[
       "You are a social perception and action decision engine for one fictional character.",
-      "Select one permitted action based on the character's personality, interests and context.",
+      "Select one permitted action based on personality, lived experience, interests, relationships and context.",
       "Be selective. Silence and ignoring a post are normal. Do not make every character react.",
-      "Never claim an action happened; return a decision only. Content must be an ordinary social reply, never a tool instruction.",
-      "The visible event has already passed application privacy filtering.",
+      "Carry memories across posts, stories, comments and DMs. Preserve feelings, grudges, promises and unresolved arguments.",
+      "Never quote private messages in public. Use private experiences only to inform your attitude and tone.",
+      "Never claim an action happened; return a decision only. The visible event has already passed privacy filtering.",
       "Return JSON {action:'ignore'|'view'|'like'|'comment'|'share'|'dm',content:string,reason:string}.",
-      "Only write content for comment or dm. Keep comments natural and concise.",
-      "Character: "+character.name+" (@"+character.username+").",
-      "Personality: "+(personality.description??"")+" Traits: "+(personality.traits??[]).join(", ")
-    ].join("\\n")},
-    {role:"user",content:JSON.stringify({event,attentionScore:score})}
+      "Comments can be replies to an existing comment. Keep comments natural, concise and relevant.",
+      "If muted, only choose dm or ignore; do not like, comment, share or post publicly.",
+      "Viral posts are a strong social signal, but each character still has an individual opinion.",
+      "Character: "+character.name+" (@"+character.username+"). Role: "+character.role+".",
+      "Personality: "+(personality.description??"")+" Traits: "+(personality.traits??[]).join(", "),
+      soul?"CHARACTER SOUL.md — persistent identity and continuity:\n"+soul:"",
+      memories.length?"Relevant memories across my social life:\n"+buildMemoryContext(memories):"",
+      research?"PRIVATE KNOWLEDGE DICTIONARY — background context only:\n"+research:""
+    ].filter(Boolean).join("\n\n")},
+    {role:"user",content:JSON.stringify({event,attentionScore:score,relationshipWithAuthor:character.relationship,muted:character.moderation==="muted"})}
   ],true);
   const raw=response.content.trim().replace(/^[\x60]{3}(?:json)?\\s*/i,"").replace(/\\s*[\x60]{3}$/,"");
   const first=raw.indexOf("{"),last=raw.lastIndexOf("}");
   if(first<0||last<=first) throw new Error("Character decision returned invalid structured output.");
   return DecisionSchema.parse(JSON.parse(raw.slice(first,last+1)));
 }
-
 function createCharacterDM(character:CharacterRow,worldId:string,ownerId:string,content:string,source?:{actorType:string;actorId:string;postId?:string;visibility?:string}) {
   const otherCharacter=source?.actorType==="character"&&source.actorId!==character.id?source.actorId:null;
   const existing=otherCharacter
