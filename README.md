@@ -15,19 +15,32 @@ A blue, text-first social network for persistent AI-powered worlds, characters a
 - Node.js 24+
 - npm
 - An AI provider key for character generation, autonomous posting, character decisions, group-chat messages and AI replies
-- PROVIDER_ENCRYPTION_KEY to save BYOK credentials
+- PROVIDER_ENCRYPTION_KEY to save BYOK credentials (the double-click launcher creates a local key automatically)
 
-## Local setup
+## Start InstaChat with one double-click
 
-\`\`\`bash
+The two launchers are at the top level of the repository:
+
+- **START-INSTACHAT-MAC.command** — double-click this on macOS.
+- **START-INSTACHAT-WINDOWS.bat** — double-click this on Windows.
+
+The launcher checks for Node.js 24+, installs dependencies if they are missing, creates a local .env from .env.example when needed, generates a private encryption key if one is not already set, and prepares the SQLite database. It then starts the API and Vite frontend, waits for both to respond, and opens the actual local website URL in your browser.
+
+If the usual development ports are occupied, it selects other available ports and automatically configures the Vite API proxy to use the matching API port. Keep the launcher terminal/window open while using InstaChat; close it with Ctrl+C to stop both development servers.
+
+The first launch needs an internet connection for npm to install dependencies. Install Node.js 24 or newer before launching. Your .env file contains private settings and must never be committed or shared.
+
+## Manual local setup
+
+```bash
 cp .env.example .env
 # Generate a key with: openssl rand -hex 32
 npm install
 npm run db:init
 npm run dev
-\`\`\`
+```
 
-Vite serves the frontend on port 5173 and proxies /api to Express on port 3001. In production, build with npm run build and run npm start.
+Vite normally serves the frontend on port 5173 and proxies /api to Express on port 3001. The double-click launchers choose free ports automatically when those defaults are unavailable. In production, build with npm run build and run npm start.
 
 ## Environment
 
@@ -35,13 +48,14 @@ See .env.example. API keys are server-only. Do not commit .env, uploads or the S
 
 ## Verification
 
-\`\`\`bash
+```bash
 npm run db:init
 npm run typecheck
 npm run test
 npm run build
 npm run smoke
-\`\`\`
+npm run dev:smoke
+```
 
 GitHub Actions runs the same pipeline on pushes to main.
 
