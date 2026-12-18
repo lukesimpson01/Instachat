@@ -1038,35 +1038,31 @@ function GenerationPanel({ job, worldName, onRetry, onOpenSettings }: { job: Gen
     if (!job.worldId) return;
     void api<{ characters: Character[] }>("/worlds/" + job.worldId).then(v => setWorldChars(v.characters)).catch(() => undefined);
   }, [job.worldId, job.status]);
-  return <section className="generation-panel">
-    <div className="generation-visual">
-      <div className="orbit-ring orbit-ring-one" /><div className="orbit-ring orbit-ring-two" />
-      <div className="orbit-centre"><Sparkles size={19} /><strong>{Math.round(job.progress)}%</strong><span>BUILDING WORLD</span></div>
-      <div className="orbit-items">
-        {(worldChars.length ? worldChars : Array.from({ length: 5 }, (_, i) => ({ id: String(i), name: "Character " + (i + 1), avatarUrl: null } as Character))).map((character, index) =>
-          <motion.div className="orbit-avatar" key={character.id} style={{ "--orbit-index": index, "--orbit-total": Math.max(1, worldChars.length || 5) } as CSSProperties}
-            initial={{ opacity: 0, scale: 0.7 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: index * 0.1 }}>
-            <Avatar src={character.avatarUrl} name={character.name} size="md" />
+  const visible = worldChars.length ? worldChars.slice(0,5) : Array.from({length:4},(_,i)=>({id:"pending-"+i,name:"Creating character",avatarUrl:null} as Character));
+  return <section className="generation-fullscreen" aria-live="polite">
+    <div className="generation-focus">
+      <div className="generation-image-stage">
+        <AnimatePresence mode="wait">
+          {visible.map((character,index)=><motion.div className="generation-character-image" key={character.id}
+            initial={{opacity:0,scale:.92,y:10}} animate={{opacity:1,scale:1,y:0}} exit={{opacity:0,scale:.95,y:-8}}
+            transition={{duration:.45,delay:index*.07}}>
+            <Avatar src={character.avatarUrl} name={character.name} size="xl"/><span>{character.name}</span>
           </motion.div>)}
+        </AnimatePresence>
       </div>
-    </div>
-    <div className="generation-info">
-      <span className="eyebrow">WORLD GENERATION</span><h2>{worldName}</h2>
-      <p>{job.status === "blocked" ? "Your world is saved. Connect an AI provider to continue generating its characters." :
-        job.status === "failed" ? "An operation could not be completed. Your saved world data has been kept." :
-        job.status === "completed" ? "Your characters and initial relationships have been saved." : "Creating the world structure and bringing its first characters together."}</p>
-      <div className="progress-track"><span style={{ width: job.progress + "%" }} /></div>
-      <div className="progress-meta"><strong>{job.progress}%</strong><span>{job.status === "running" ? "Working" : job.status === "queued" ? "Queued" : job.status === "blocked" ? "Needs setup" : job.status}</span></div>
-      <div className="generation-tasks">
-        {job.tasks.map(task => <div className={"generation-task " + task.status} key={task.id}>
-          {task.status === "completed" ? <Check size={15} /> : task.status === "running" ? <LoaderCircle size={15} className="spin" /> : task.status === "failed" ? <AlertCircle size={15} /> : <Circle size={13} />}
-          <span>{task.label}</span>
-          {task.status === "failed" && <small>{task.error}</small>}
-        </div>)}
+      <div className="generation-tool-feed">
+        <span className="eyebrow">WORLD GENERATION</span><h2>{worldName}</h2>
+        <p>{job.status==="blocked"?"Your world is saved. Connect an AI provider to continue.":job.status==="failed"?"Generation stopped. Your saved world data is safe.":job.status==="completed"?"Your world is ready.":"Researching, creating characters and establishing the world."}</p>
+        <div className="generation-tasks">{job.tasks.map(task=><div className={"generation-task "+task.status} key={task.id}>
+          {task.status==="completed"?<Check size={15}/>:task.status==="running"?<LoaderCircle size={15} className="spin"/>:task.status==="failed"?<AlertCircle size={15}/>:<Circle size={13}/>}
+          <span>{task.label}</span>{task.status==="failed"&&<small>{task.error}</small>}
+        </div>)}</div>
+        <div className="progress-track"><span style={{width:job.progress+"%"}}/></div>
+        <div className="progress-meta"><strong>{job.progress}%</strong><span>{job.status==="running"?"Working":job.status==="queued"?"Queued":job.status}</span></div>
+        {job.error&&<div className="job-error">{job.error}</div>}
+        {job.status==="blocked"&&<button className="primary-button" onClick={onOpenSettings}><KeyRound size={15}/> Configure AI provider</button>}
+        {["blocked","failed"].includes(job.status)&&<button className="secondary-button" onClick={onRetry}><RefreshCw size={15}/> Retry generation</button>}
       </div>
-      {job.error && <div className="job-error">{job.error}</div>}
-      {job.status === "blocked" && <button className="primary-button" onClick={onOpenSettings}><KeyRound size={15} /> Configure AI provider</button>}
-      {["blocked", "failed"].includes(job.status) && <button className="secondary-button" onClick={onRetry}><RefreshCw size={15} /> Retry generation</button>}
     </div>
   </section>;
 }
