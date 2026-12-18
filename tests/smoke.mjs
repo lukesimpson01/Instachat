@@ -114,6 +114,38 @@ try {
   if (postDetail.post?.id !== post.id || postDetail.comments?.length !== 1) {
     throw new Error("Post detail did not return the original post and its comment thread.");
   }
+
+  const postLikes = await call("/api/posts/" + post.id + "/likes");
+  if (!postLikes.likes?.some(item => item.actorType === "user" && item.id === me.user.id)) {
+    throw new Error("Post likes did not expose the accounts that liked the post.");
+  }
+  const postViews = await call("/api/posts/" + post.id + "/views");
+  if (!postViews.views?.some(item => item.viewerType === "user" && item.id === me.user.id)) {
+    throw new Error("Post insights did not expose the accounts that viewed the post.");
+  }
+  const accountInsights = await call("/api/users/" + me.user.id + "/insights");
+  if (typeof accountInsights.summary?.postViews !== "number" || typeof accountInsights.summary?.profileVisits !== "number") {
+    throw new Error("Profile insights summary did not return post and profile-view metrics.");
+  }
+
+  const imagePost = await call("/api/posts", {
+    method: "POST", body: { content: "A post with a real uploaded image.", mediaKind: "upload" }
+  });
+  const imageAsset = await call("/api/assets/upload", { method: "POST", body: {
+    mimeType: "image/png", dataBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S3sAAAAASUVORK5CYII=",
+    targetType: "post", targetId: imagePost.id, attribution: "CI post image"
+  }});
+  const imagePostDetail = await call("/api/posts/" + imagePost.id);
+  if (imagePostDetail.post?.mediaKind !== "upload" || !imagePostDetail.post?.mediaUrl || imageAsset.assetType !== "post_image") {
+    throw new Error("A real image attachment was not persisted on its post.");
+  }
+  const mockImagePost = await call("/api/posts", {
+    method: "POST", body: { content: "A mock image post.", mediaKind: "prompt", imagePrompt: "A candid photo of a harbour at blue hour." }
+  });
+  const mockImageDetail = await call("/api/posts/" + mockImagePost.id);
+  if (mockImageDetail.post?.mediaKind !== "prompt" || !mockImageDetail.post?.imagePrompt?.includes("harbour")) {
+    throw new Error("A text-described mock image attachment was not persisted.");
+  }
   const accountDetail = await call("/api/users/" + me.user.id);
   if (accountDetail.user?.id !== me.user.id || !accountDetail.posts?.some(item => item.id === post.id)) {
     throw new Error("Account detail did not return the user's accessible posts.");
@@ -128,6 +160,11 @@ try {
   await call("/api/stories/" + story.id + "/view", { method: "POST", body: {} });
   const storyReaction = await call("/api/stories/" + story.id + "/react", { method: "POST", body: { reaction: "like" } });
   if (!storyReaction.reacted) throw new Error("Story reaction did not persist.");
+  const storyAnalytics = await call("/api/stories/" + story.id + "/analytics");
+  if (!storyAnalytics.views?.some(item => item.viewerType === "user" && item.id === me.user.id) ||
+      !storyAnalytics.reactions?.some(item => item.username === username)) {
+    throw new Error("Story insights did not include its viewers and reactions.");
+  }
 
   const world = await call("/api/worlds", {
     method: "POST",
@@ -205,6 +242,18 @@ try {
   const godfatherIntro = await call("/api/conversations/" + firstEntry.godfather.conversationId + "/messages");
   if (!godfatherIntro.messages?.some(item => item.senderType === "character" && /Matrix/i.test(item.content))) {
     throw new Error("Godfather's first world-entry introduction was not delivered.");
+  }
+  const targetedInstruction = await call("/api/conversations/" + firstEntry.godfather.conversationId + "/messages", {
+    method:"POST",body:{content:"Please pay attention to this character in my next instruction.",targetType:"character",targetId:c1.id}
+  });
+  const targetedMessages = await call("/api/conversations/" + firstEntry.godfather.conversationId + "/messages");
+  const targetMessage = targetedMessages.messages?.find(item=>item.id===targetedInstruction.id);
+  if(targetMessage?.sharedType!=="character_target"||targetMessage.sharedId!==c1.id){
+    throw new Error("Explicit @-style character targeting was not persisted in Godfather's conversation.");
+  }
+  const enteredWorldDetail=await call("/api/worlds/"+world.worldId);
+  if(!enteredWorldDetail.characters?.some(item=>item.id===c1.id&&item.role==="main")){
+    throw new Error("A directly targeted stranger was not promoted into the recurring main cast.");
   }
   const activeSession = await call("/api/world-session");
   if (activeSession.session?.worldId !== world.worldId) throw new Error("Active world session was not persisted.");
@@ -372,7 +421,7 @@ try {
     throw new Error("Logout did not invalidate the previous session and restore a fresh local-first session.");
   }
 
-  process.stdout.write("InstaChat runtime smoke test passed: frontend, local-first session restore, posts, comments, world profiles and reuse, stories, shared DMs, world entry/resume/exit savepoints, Godfather intro, shared-world membership, character messaging and generation.\n");
+  process.stdout.write("InstaChat runtime smoke test passed: frontend, local-first session restore, posts, image attachments, likes/views, comments, profile/story analytics, world profiles, stories, shared DMs, explicit Godfather character targeting, world entry/resume/exit, shared-world membership and generation.\n");
 } catch (error) {
   process.stderr.write((error instanceof Error ? error.stack : String(error)) + "\n" + serverOutput);
   process.exitCode = 1;
