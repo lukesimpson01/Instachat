@@ -680,7 +680,7 @@ export default function App() {
         }} onOpenSettings={() => setPage("settings")} worldDetail={worldDetail} updateClock={updateWorldClock} />}
       {page === "characters" && <CharactersPage characters={characters} onAdd={() => setShowCharacterForm(true)} onMessage={startConversation} onAvatar={uploadCharacterAvatar} />}
       {page === "messages" && <MessagesPage conversations={conversations} activeId={activeConversation} onSelect={setActiveConversation}
-        messages={messages} draft={messageDraft} setDraft={setMessageDraft} onSend={sendMessage} onShareAccount={sendSharedAccount}
+        messages={messages} draft={messageDraft} setDraft={setMessageDraft} onSend={sendMessage} onShareAccount={sendSharedAccount} onError={notify}
         characters={characters} onStart={startConversation} onOpenShared={openSharedContent} />}
       {page === "groups" && <GroupChatsPage worlds={worlds} characters={characters} onOpen={id => { setActiveConversation(id); setPage("messages"); }} notify={notify} />}
       {page === "simulation" && <SimulationSettingsPage worlds={worlds} notify={notify} />}
@@ -979,10 +979,10 @@ function CharactersPage({ characters, onAdd, onMessage, onAvatar }: {
   </div>;
 }
 
-function MessagesPage({ conversations, activeId, onSelect, messages, draft, setDraft, onSend, onShareAccount, characters, onStart, onOpenShared }: {
+function MessagesPage({ conversations, activeId, onSelect, messages, draft, setDraft, onSend, onShareAccount, onError, characters, onStart, onOpenShared }: {
   conversations: Conversation[]; activeId: string | null; onSelect: (id: string) => void; messages: Message[];
   draft: string; setDraft: (v: string) => void; onSend: (e: FormEvent) => void;
-  onShareAccount:(type:"profile"|"character",id:string,note:string)=>Promise<void>;
+  onShareAccount:(type:"profile"|"character",id:string,note:string)=>Promise<void>;onError:(message:string)=>void;
   characters: Character[]; onStart: (id: string, title: string) => void; onOpenShared: (type: string, id: string) => void;
 }) {
   const [mentionResults,setMentionResults]=useState<Array<{id:string;type:"profile"|"character";name:string;username:string;avatarUrl:string|null;subtitle:string}>>([]);
@@ -1026,7 +1026,7 @@ function MessagesPage({ conversations, activeId, onSelect, messages, draft, setD
       try{
         await onShareAccount(selectedMention.type,selectedMention.id,draft.trim());
         setDraft("");setSelectedMention(null);
-      }catch(error){/* The parent notification surface owns request errors. */}
+      }catch(error){onError(error instanceof Error?error.message:"Could not share this account.");}
       return;
     }
     onSend(event);
