@@ -441,9 +441,9 @@ router.get("/worlds/:id", (req, res) => {
   const world = db.prepare('SELECT id,name,owner_id AS ownerId,description,scenario_json AS scenario,day_number AS dayNumber,"current_date" AS currentDate,"current_time" AS currentTime,paused,time_scale AS timeScale,created_at AS createdAt FROM worlds WHERE id=?')
     .get(req.params.id) as Record<string, unknown> | undefined;
   if (!world) return res.status(404).json({ error: "World not found." });
-  const characters = db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl,c.personality_json AS personality FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY c.name")
+  const characters = db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl,c.personality_json AS personality,c.social_links_json AS socialLinks,wc.role FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,c.name")
     .all(req.params.id);
-  res.json({ world: { ...world, scenario: JSON.parse(String(world.scenario)) }, characters });
+  res.json({ world: { ...world, scenario: JSON.parse(String(world.scenario)) }, characters:characters.map(item=>({...item,personality:JSON.parse(String((item as {personality:string}).personality||"{}")),socialLinks:JSON.parse(String((item as {socialLinks:string}).socialLinks||"{}"))})) });
 });
 
 router.post("/worlds/:id/generate", (req, res) => {
