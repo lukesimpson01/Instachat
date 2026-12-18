@@ -167,9 +167,10 @@ function executeDecision(event:SocialEvent,character:CharacterRow,visible:NonNul
   const key="social:"+event.id+":"+character.id;
   if(db.prepare("SELECT 1 FROM character_social_actions WHERE idempotency_key=?").get(key)) return;
   const autonomy=getAutonomy(event.worldId,character.id);
+  const moderation=db.prepare("SELECT status FROM character_moderation WHERE world_id=? AND character_id=?").get(event.worldId,character.id) as {status:string}|undefined;
   let action=decision.action;
+  if(moderation?.status==="muted"&&action!=="dm"&&action!=="ignore") action="ignore";
   if(isQuiet(autonomy)&&action==="dm") action="ignore";
-  if(visible.type==="comment"&&action==="comment") action="ignore";
   const source=visible.type==="post"
     ?{actorType:visible.actorType,actorId:visible.actorId,postId:visible.id,visibility:visible.visibility}
     :visible.type==="comment"
@@ -182,7 +183,10 @@ function executeDecision(event:SocialEvent,character:CharacterRow,visible:NonNul
     db.prepare("INSERT OR REPLACE INTO character_observations (id,event_id,character_id,world_id,attention_score,action_taken,created_at) VALUES(?,?,?,?,?,?,?)")
       .run(newId(),event.id,character.id,event.worldId,0,action,stamp);
 
-    if(action==="view"&&visible.type==="story") {
+    if(action==="view"&&visible.type==="post") {
+      db.prepare("INSERT OR IGNORE INTO post_views (post_id,viewer_type,viewer_id,viewed_at) VALUES(?,'character',?,?)")
+        .run(visible.id,character.id,stamp);
+    } else if(action==="view"&&visible.type==="story") {
       db.prepare("INSERT OR IGNORE INTO story_views (story_id,viewer_type,viewer_id,viewed_at) VALUES(?,'character',?,?)")
         .run(visible.id,character.id,stamp);
     } else if(action==="like"&&visible.type==="post") {
@@ -202,6 +206,19 @@ function executeDecision(event:SocialEvent,character:CharacterRow,visible:NonNul
         .run(newId(),visible.ownerId,character.id,commentId,character.name+" commented on your post.",event.worldId,stamp);
       storeMemory({characterId:character.id,worldId:event.worldId,summary:"I commented on a post: "+decision.content.slice(0,180),memoryType:"comment",sourceType:"comment",sourceId:commentId,importance:.42,privacyScope:"world"});
       adjustRelationship({worldId:event.worldId,characterId:character.id,targetId:visible.actorType==="character"?"character:"+visible.actorId:"user:"+visible.ownerId,friendship:.6,respect:.3});
+      chainedEvent=newId();
+      db.prepare("INSERT INTO social_events (id,world_id,actor_type,actor_id,event_type,entity_id,visibility,metadata_json,created_at) VALUES(?,?,'character',?,'comment.created',?,'public','{}',?)")
+        .run(chainedEvent,event.worldId,character.id,commentId,stamp);
+    } else if(action==="comment"&&visible.type==="comment"&&decision.content.trim()) {
+      const commentId=newId(),parentId=visible.id;
+      db.prepare("INSERT INTO comments (id,post_id,owner_id,parent_id,content,created_at,actor_type,actor_id) VALUES(?,?,?,?,?,?,'character',?)")
+        .run(commentId,visible.postId,character.ownerId,parentId,decision.content.trim().slice(0,1000),stamp,character.id);
+      if(visible.actorType==="user"&&visible.actorId!==character.ownerId){
+        db.prepare("INSERT INTO notifications (id,user_id,actor_type,actor_id,kind,entity_id,message,world_id,created_at) VALUES(?,?,'character',?,'post_comment',?,?,?,?)")
+          .run(newId(),visible.actorId,character.id,commentId,character.name+" replied to your comment.",event.worldId,stamp);
+      }
+      storeMemory({characterId:character.id,worldId:event.worldId,summary:"I replied to a comment: "+decision.content.slice(0,180),memoryType:"comment_reply",sourceType:"comment",sourceId:commentId,importance:.55,privacyScope:"world",peopleInvolved:[visible.actorId]});
+      adjustRelationship({worldId:event.worldId,characterId:character.id,targetId:visible.actorType==="character"?"character:"+visible.actorId:"user:"+visible.actorId,friendship:.2,respect:.25});
       chainedEvent=newId();
       db.prepare("INSERT INTO social_events (id,world_id,actor_type,actor_id,event_type,entity_id,visibility,metadata_json,created_at) VALUES(?,?,'character',?,'comment.created',?,'public','{}',?)")
         .run(chainedEvent,event.worldId,character.id,commentId,stamp);
@@ -242,16 +259,25 @@ export async function processSocialEvent(eventId:string) {
     db.prepare("UPDATE social_events SET processing_status='blocked',processed_at=? WHERE id=?").run(now(),event.id);
     return;
   }
-  const characters=db.prepare(`SELECT c.id,w.owner_id AS ownerId,c.name,c.username,c.bio,
+  if(event.actorType==="user") await researchText(world.ownerId,visible.content);
+  const characters=db.prepare(\`SELECT c.id,w.owner_id AS ownerId,wc.world_id AS worldId,wc.role,c.name,c.username,c.bio,
     c.personality_json AS personality,a.preferred_topics_json AS autonomy,
-    COALESCE(a.sociability,50) AS sociability,r.friendship AS relationship
+    COALESCE(a.sociability,50) AS sociability,r.friendship AS relationship,
+    COALESCE(m.status,'active') AS moderation
     FROM world_characters wc JOIN characters c ON c.id=wc.character_id
     JOIN worlds w ON w.id=wc.world_id
     LEFT JOIN character_autonomy a ON a.world_id=wc.world_id AND a.character_id=wc.character_id
+    LEFT JOIN character_moderation m ON m.world_id=wc.world_id AND m.character_id=wc.character_id
     LEFT JOIN character_relationships r ON r.world_id=wc.world_id AND r.character_id=c.id AND r.target_id=?
-    WHERE wc.world_id=? LIMIT 20`)
+    WHERE wc.world_id=?
+    ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,COALESCE(a.initiative,45) DESC LIMIT 48\`)
     .all((event.actorType==="character"?"character:":"user:")+event.actorId,event.worldId) as CharacterRow[];
-  const eligible=event.actorType==="character"?characters.filter(item=>item.id!==event.actorId):characters;
+  for(const character of characters) ensureCharacterSoul(event.worldId,character.id,world.ownerId);
+  const profileTarget=visible.type==="comment"?visible.postOwner:visible.ownerId;
+  const eligible=event.actorType==="character"?characters.filter(item=>item.id!==event.actorId):characters.filter(item=>
+    Boolean(db.prepare("SELECT 1 FROM profile_views WHERE target_user_id=? AND world_id=? AND viewer_type='character' AND viewer_id=?")
+      .get(profileTarget,event.worldId,item.id))
+  );
   for(const character of eligible) {
     const autonomy=getAutonomy(event.worldId,character.id);
     const existing=db.prepare("SELECT status FROM social_event_deliveries WHERE event_id=? AND character_id=?").get(event.id,character.id) as {status:string}|undefined;
@@ -262,7 +288,8 @@ export async function processSocialEvent(eventId:string) {
       db.prepare("UPDATE social_event_deliveries SET status='ignored',updated_at=? WHERE event_id=? AND character_id=?").run(now(),event.id,character.id);
       continue;
     }
-    const score=attentionScore({character,content:visible.content,actorId:event.actorId,worldId:event.worldId,eventId:event.id});
+    const baseScore=attentionScore({character,content:visible.content,actorId:event.actorId,worldId:event.worldId,eventId:event.id});
+    const score=Math.min(1,baseScore+("viral" in visible && visible.viral ? 0.32 : 0));
     db.prepare("UPDATE social_event_deliveries SET attention_score=?,updated_at=? WHERE event_id=? AND character_id=?").run(score,now(),event.id,character.id);
     if(score<.18) {
       db.prepare("UPDATE social_event_deliveries SET status='ignored',updated_at=? WHERE event_id=? AND character_id=?").run(now(),event.id,character.id);
