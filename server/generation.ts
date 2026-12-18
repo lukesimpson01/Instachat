@@ -2,6 +2,7 @@ import { z } from "zod";
 import { db, newId, now } from "./db.js";
 import { generateWithAI, ProviderError } from "./ai.js";
 import { researchText } from "./knowledge.js";
+import { ensureCharacterSoul } from "./souls.js";
 import { calculateGenerationProgress, type GenerationTask } from "./logic.js";
 
 const activeJobs = new Set<string>();
