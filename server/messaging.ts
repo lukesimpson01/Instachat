@@ -212,12 +212,13 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
   const sharedContext = buildSharedContext(ownerId,recent);
   const interactionContext = performRequestedPostAction(conversationId,ownerId,participant.characterId,latestUserMessage);
   const searchIntent = getSearchIntent(latestUserMessage);
-  const searchResults = searchIntent ? findSocialContent(ownerId,searchIntent) : {posts:[],accounts:[]};
+  const searchResults = searchIntent ? findSocialContent(ownerId,searchIntent) : {posts:[],accounts:[],characters:[]};
   const searchContext = searchIntent ? [
     "The user explicitly asked to find social content on this InstaChat instance.",
     "Search query: "+searchIntent.query,
     "Matching posts: "+(searchResults.posts.length?searchResults.posts.map(item=>"POST "+item.id+" by @"+item.username+": "+item.content.slice(0,240)).join("\n"):"No accessible matching posts."),
-    "Matching accounts: "+(searchResults.accounts.length?searchResults.accounts.map(item=>"PROFILE "+item.id+" @"+item.username+" ("+item.displayName+"): "+item.bio.slice(0,140)).join("\n"):"No matching accounts.")
+    "Matching accounts: "+(searchResults.accounts.length?searchResults.accounts.map(item=>"PROFILE "+item.id+" @"+item.username+" ("+item.displayName+"): "+item.bio.slice(0,140)).join("\n"):"No matching accounts."),
+    "Matching characters: "+(searchResults.characters.length?searchResults.characters.map(item=>"CHARACTER "+item.id+" @"+item.username+" ("+item.name+"): "+item.bio.slice(0,140)).join("\n"):"No matching characters.")
   ].join("\n") : "";
   const personality = JSON.parse(participant.personality) as { description?: string; traits?: string[] };
   const system = [
@@ -255,9 +256,10 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
 
     const stamp = now();
     const messageId = newId();
-    const attachments:Array<{type:"post"|"profile";id:string;worldId:string|null;visibility:string;preview:string}> = [
+    const attachments:Array<{type:"post"|"profile"|"character";id:string;worldId:string|null;visibility:string;preview:string}> = [
       ...searchResults.posts.map(item=>({type:"post" as const,id:item.id,worldId:item.worldId,visibility:item.visibility,preview:item.content.slice(0,200)})),
-      ...searchResults.accounts.map(item=>({type:"profile" as const,id:item.id,worldId:null,visibility:"public",preview:"@"+item.username+" "+item.displayName}))
+      ...searchResults.accounts.map(item=>({type:"profile" as const,id:item.id,worldId:null,visibility:"public",preview:"@"+item.username+" "+item.displayName})),
+      ...searchResults.characters.map(item=>({type:"character" as const,id:item.id,worldId:null,visibility:"public",preview:"@"+item.username+" "+item.name}))
     ];
     db.transaction(() => {
       db.prepare("INSERT INTO messages (id,conversation_id,sender_type,sender_id,content,created_at) VALUES(?,?,'character',?,?,?)")
@@ -269,7 +271,7 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
         const cardId=newId();
         const cardStamp=new Date(Date.parse(stamp)+index+1).toISOString();
         db.prepare("INSERT INTO messages (id,conversation_id,sender_type,sender_id,content,shared_type,shared_id,created_at) VALUES(?,?,'character',?,?,?,?,?)")
-          .run(cardId,conversationId,participant.characterId,"Found "+(item.type==="post"?"a post: ":"an account: ")+item.preview,item.type,item.id,cardStamp);
+          .run(cardId,conversationId,participant.characterId,"Found "+(item.type==="post"?"a post: ":item.type==="character"?"a character: ":"an account: ")+item.preview,item.type,item.id,cardStamp);
         db.prepare("INSERT INTO shared_content_references (id,conversation_id,message_id,content_type,content_id,world_id,visibility,created_by_type,created_by_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
           .run(newId(),conversationId,cardId,item.type,item.id,item.worldId,item.visibility,"character",participant.characterId,cardStamp);
       });
@@ -284,10 +286,10 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
           memoryType:"private_conversation",sourceType:"private_conversation",sourceId:messageId,
           importance:.48,emotionalWeight:.2,privacyScope:"conversation",scopeId:conversationId
         });
-        if(searchResults.posts.length||searchResults.accounts.length){
+        if(searchResults.posts.length||searchResults.accounts.length||searchResults.characters.length){
           storeMemory({
             characterId:participant.characterId,worldId:participant.worldId,
-            summary:"I searched InstaChat for '"+(searchIntent?.query??"")+"'. Returned "+searchResults.posts.length+" posts and "+searchResults.accounts.length+" accounts.",
+            summary:"I searched InstaChat for '"+(searchIntent?.query??"")+"'. Returned "+searchResults.posts.length+" posts, "+searchResults.accounts.length+" accounts and "+searchResults.characters.length+" characters.",
             memoryType:"social_search",sourceType:"private_conversation",sourceId:messageId,
             importance:.35,privacyScope:"conversation",scopeId:conversationId
           });
