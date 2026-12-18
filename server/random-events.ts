@@ -30,7 +30,7 @@ export async function runRandomWorldEvent(world:WorldEventContext){
   }
   if(!state.enabled||current<state.nextEventAt)return false;
 
-  const cast=db.prepare("SELECT c.id,c.name,c.username,c.bio,c.personality_json AS personality,c.avatar_url AS avatarUrl,wc.role FROM world_characters wc JOIN characters c ON c.id=wc.character_id WHERE wc.world_id=? AND lower(c.username)<>'godfather' ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,c.name LIMIT 28")
+  const cast=db.prepare("SELECT c.id,c.name,c.username,c.bio,c.personality_json AS personality,c.avatar_url AS avatarUrl,wc.role FROM world_characters wc JOIN characters c ON c.id=wc.character_id WHERE wc.world_id=? AND lower(c.username)<>'godfather' AND NOT EXISTS(SELECT 1 FROM character_moderation m WHERE m.world_id=wc.world_id AND m.character_id=c.id AND m.status='muted') ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,c.name LIMIT 28")
     .all(world.id) as CastRow[];
   const recentPosts=db.prepare("SELECT p.content,c.username FROM posts p LEFT JOIN characters c ON c.id=p.actor_id AND p.actor_type='character' WHERE p.world_id=? ORDER BY p.created_at DESC LIMIT 18")
     .all(world.id);
