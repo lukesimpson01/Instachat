@@ -956,3 +956,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 @media (prefers-reduced-motion: reduce) {
   .page-transition-shell { animation:none!important; }
 }
+
+.startup-error { width: min(100% - 40px, 420px); margin: auto; padding: 28px; text-align: center; color: var(--text-primary); }
+.startup-error p { color: var(--text-secondary); font-size: 13px; line-height: 1.6; }
+.form-section-heading { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 -2px; }
+.form-section-heading strong { font-size: 13px; }
+.form-section-heading span { color: var(--text-secondary); font-size: 11px; }

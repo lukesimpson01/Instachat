@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Camera, House, Search, Compass, Globe2, MessagesSquare, Bell, Plus,
   UserRound, Menu, Heart, MessageCircle, Repeat2, Send, Bookmark,
-  X, ArrowLeft, ArrowRight, Sparkles, ImagePlus, Image, Eye, BarChart3,
+  X, ArrowLeft, ArrowRight, Sparkles,
   Clock3, Pause, Play, RefreshCw, Check, Circle, Settings as SettingsIcon,
   Users, MessageSquareText, ShieldCheck, KeyRound, LogOut, PlusCircle,
   LoaderCircle, ArrowUpRight, SlidersHorizontal, CheckCircle2, AlertCircle
@@ -15,9 +15,9 @@ type User = { id: string; username: string; display_name: string; bio: string; a
 type PostItem = {
   id: string; ownerId: string; worldId: string | null; content: string; createdAt: string;
   username: string; displayName: string; avatarUrl: string | null;
-  likeCount: number; commentCount: number; liked: number; saved: number; hacked?: number | boolean; mediaUrl?:string|null; imagePrompt?:string|null; mediaKind?:string|null;
+  likeCount: number; commentCount: number; liked: number; saved: number; hacked?: number | boolean;
 };
-type Story = { id: string; ownerId?:string; content: string; background: string; username: string; displayName: string; avatarUrl: string | null; createdAt: string };
+type Story = { id: string; content: string; background: string; username: string; displayName: string; avatarUrl: string | null; createdAt: string };
 type World = { id: string; name: string; description: string; dayNumber: number; currentDate: string; currentTime: string; paused: number; characterCount: number };
 type Character = { id: string; name: string; username: string; bio: string; avatarUrl: string | null; kind: string; personality: { description?: string; traits?: string[] }; worldCount: number };
 type Task = { id: string; label: string; weight: number; status: "pending" | "running" | "completed" | "failed"; progress: number; error?: string };
@@ -29,18 +29,9 @@ type ProviderOption = { id: string; name: string; supported: boolean; models: Ar
 type Comment = { id: string; parentId: string | null; content: string; createdAt: string; username: string; displayName: string; avatarUrl?: string | null };
 type ShareRecipient = { key: string; type: "conversation" | "character" | "user"; id: string; name: string; avatarUrl?: string | null; subtitle?: string };
 type WorldTransitionState = { mode: "entering" | "leaving"; name: string; characters: Array<{id:string;name:string;username?:string;avatarUrl?:string|null}> };
-type WorldManagerData={id:string;name:string;description:string;scenario:Record<string,unknown>;characters:Array<{id:string;name:string;username:string;bio:string;avatarUrl:string|null;personality:unknown;role:string}>};
 
 type Page = "home" | "search" | "explore" | "worlds" | "messages" | "notifications" | "profile" | "characters" | "settings" | "world" | "groups" | "simulation" | "activities" | "investigations";
 
-function readImageAsDataUrl(file:File):Promise<string>{
-  return new Promise((resolve,reject)=>{
-    const reader=new FileReader();
-    reader.onload=()=>typeof reader.result==="string"?resolve(reader.result):reject(new Error("Could not read the selected image."));
-    reader.onerror=()=>reject(new Error("Could not read the selected image."));
-    reader.readAsDataURL(file);
-  });
-}
 function initials(name?: string) {
   return (name || "?").trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
 }
@@ -58,43 +49,6 @@ function Avatar({ src, name, size = "md", ring = false }: { src?: string | null;
     {src ? <img src={src} alt={name} loading="lazy" /> : <span>{initials(name)}</span>}
   </span>;
 }
-function AuthView({ onAuth }: { onAuth: (user: User) => void }) {
-  const [registering, setRegistering] = useState(false);
-  const [username, setUsername] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true); setError("");
-    try {
-      const result = registering
-        ? await post<{ user: User }>("/auth/register", { username, displayName: displayName || username, password })
-        : await post<{ user: User }>("/auth/login", { username, password });
-      onAuth(result.user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not sign in.");
-    } finally { setBusy(false); }
-  }
-  return <main className="auth-screen">
-    <div className="auth-panel">
-      <div className="brand-lockup"><span className="brand-mark"><Camera size={22} strokeWidth={2.2} /></span><span>instachat</span></div>
-      <h1>{registering ? "Create your account" : "Welcome back"}</h1>
-      <p className="muted">{registering ? "Start building your own social universe." : "Sign in to return to your worlds."}</p>
-      <form onSubmit={submit} className="stack-form">
-        <label>Username<input autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} required minLength={registering ? 3 : 1} maxLength={24} placeholder="your_username" /></label>
-        {registering && <label>Display name<input value={displayName} onChange={e => setDisplayName(e.target.value)} maxLength={60} placeholder="Your name" /></label>}
-        <label>Password<input autoComplete={registering ? "new-password" : "current-password"} type="password" value={password} onChange={e => setPassword(e.target.value)} required minLength={registering ? 10 : 1} placeholder={registering ? "At least 10 characters" : "Your password"} /></label>
-        {error && <p className="form-error">{error}</p>}
-        <button className="primary-button full-width" disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : null}{registering ? "Create account" : "Log in"}</button>
-      </form>
-      <p className="auth-switch">{registering ? "Already have an account?" : "New to InstaChat?"} <button className="link-button" onClick={() => { setRegistering(!registering); setError(""); }}> {registering ? "Log in" : "Create an account"}</button></p>
-      <p className="fine-print">Your account and social content are stored on the server you run.</p>
-    </div>
-  </main>;
-}
-
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [splashVisible, setSplashVisible] = useState(true);
@@ -109,8 +63,6 @@ export default function App() {
   const [job, setJob] = useState<GenerationJob | null>(null);
   const [jobWorld, setJobWorld] = useState<{ name: string; characters?: Character[] } | null>(null);
   const [worldDetail, setWorldDetail] = useState<World | null>(null);
-  const [worldManager,setWorldManager]=useState<WorldManagerData|null>(null);
-  const [worldManagerBusy,setWorldManagerBusy]=useState(false);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [providerCatalog, setProviderCatalog] = useState<ProviderOption[]>([]);
   const [usage, setUsage] = useState<Array<Record<string, unknown>>>([]);
@@ -132,9 +84,6 @@ export default function App() {
   const [searchResults, setSearchResults] = useState<Record<string, unknown[]>>({});
   const [feedTab, setFeedTab] = useState("For You");
   const [composer, setComposer] = useState("");
-  const [composerImageMode,setComposerImageMode]=useState<"none"|"upload"|"prompt">("none");
-  const [composerImageFile,setComposerImageFile]=useState<File|null>(null);
-  const [composerImagePrompt,setComposerImagePrompt]=useState("");
   const [storyText, setStoryText] = useState("");
   const [commenting, setCommenting] = useState<string | null>(null);
   const [commentDraft, setCommentDraft] = useState("");
@@ -158,7 +107,11 @@ export default function App() {
     const started=Date.now();
     try{
       await post("/world-session/enter",{worldId:world.id});
-      const detail=await api<{world:World;characters:Array<{id:string;name:string;username:string;bio:string;avatarUrl:string|null;personality:string}>}>("/worlds/"+world.id);
+      const [detail,profileResult]=await Promise.all([
+        api<{world:World;characters:Array<{id:string;name:string;username:string;bio:string;avatarUrl:string|null;personality:string}>}>("/worlds/"+world.id),
+        api<{profile:User}>("/worlds/"+world.id+"/profile")
+      ]);
+      setUser(profileResult.profile);
       const cast=detail.characters.map(ch=>({...ch,kind:"original",worldCount:1,personality:typeof ch.personality==="string"?JSON.parse(ch.personality):ch.personality})) as Character[];
       const selectedWorld={...world,...detail.world,characterCount:cast.length};
       setWorldTransition({mode:"entering",name:world.name,characters:cast.slice(0,12).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl}))});
@@ -186,6 +139,8 @@ export default function App() {
     const started=Date.now();
     try{
       await post("/world-session/exit",{});
+      const account=await api<{user:User}>("/auth/me");
+      setUser(account.user);
       const remaining=Math.max(0,720-(Date.now()-started));
       await new Promise<void>(resolve=>window.setTimeout(resolve,remaining));
       setActiveWorldId(null);setActiveWorldCast([]);setWorldDetail(null);setPage("home");setFeedTab("For You");
@@ -208,76 +163,6 @@ export default function App() {
     setPosts(feed.posts); setStories(storyData.stories); setWorlds(worldData.worlds);
     setCharacters(characterData.characters); setConversations(conversationsData.conversations);
   }, []);
-
-  async function openWorldManager(world:{id:string;name:string}) {
-    try{
-      const result=await api<{world:WorldManagerData;characters:WorldManagerData["characters"]}>("/worlds/"+world.id);
-      setWorldManager({...result.world,characters:result.characters});
-    }catch(error){notify(error instanceof Error?error.message:"Could not open world settings.");}
-  }
-  async function refreshManagedWorld(id:string) {
-    const result=await api<{world:WorldManagerData;characters:WorldManagerData["characters"]}>("/worlds/"+id);
-    setWorldManager({...result.world,characters:result.characters});
-    await loadSocial();
-  }
-  async function updateManagedWorld(event:FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if(!worldManager)return;
-    const form=new FormData(event.currentTarget);
-    setWorldManagerBusy(true);
-    try{
-      await api("/worlds/"+worldManager.id,{method:"PATCH",body:{
-        name:String(form.get("name")||""),description:String(form.get("description")||""),
-        setting:String(form.get("setting")||""),genre:String(form.get("genre")||""),timePeriod:String(form.get("timePeriod")||"")
-      }});
-      await refreshManagedWorld(worldManager.id);notify("World details updated.");
-    }catch(error){notify(error instanceof Error?error.message:"Could not update world.");}
-    finally{setWorldManagerBusy(false);}
-  }
-  async function resetManagedWorld() {
-    if(!worldManager)return;
-    setWorldManagerBusy(true);
-    try{
-      setWorldTransition({mode:"leaving",name:worldManager.name,characters:worldManager.characters.slice(0,12).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl}))});
-      const result=await post<{reset:boolean;conversationId:string}>("/worlds/"+worldManager.id+"/reset",{});
-      setActiveWorldId(worldManager.id);setWorldDetail(null);setActiveWorldCast([]);
-      await refreshManagedWorld(worldManager.id);
-      setWorldTransition(null);notify("World restarted from its original generation. Godfather has been reintroduced.");
-    }catch(error){setWorldTransition(null);notify(error instanceof Error?error.message:"Could not restart this world.");}
-    finally{setWorldManagerBusy(false);}
-  }
-  async function deleteManagedWorld() {
-    if(!worldManager)return;
-    const id=worldManager.id;
-    setWorldManagerBusy(true);
-    try{
-      await api("/worlds/"+id,{method:"DELETE"});
-      if(activeWorldId===id){setActiveWorldId(null);setActiveWorldCast([]);setWorldDetail(null);}
-      setWorldManager(null);await loadSocial();notify("World deleted.");
-    }catch(error){notify(error instanceof Error?error.message:"Could not delete world.");}
-    finally{setWorldManagerBusy(false);}
-  }
-  async function removeManagedCharacter(characterId:string) {
-    if(!worldManager)return;
-    setWorldManagerBusy(true);
-    try{await api("/worlds/"+worldManager.id+"/characters/"+characterId,{method:"DELETE"});await refreshManagedWorld(worldManager.id);notify("Character removed from this world.");}
-    catch(error){notify(error instanceof Error?error.message:"Could not remove character.");}
-    finally{setWorldManagerBusy(false);}
-  }
-  async function addManagedCharacter(characterId:string) {
-    if(!worldManager)return;
-    setWorldManagerBusy(true);
-    try{await post("/worlds/"+worldManager.id+"/characters",{characterId});await refreshManagedWorld(worldManager.id);notify("Character added to the world.");}
-    catch(error){notify(error instanceof Error?error.message:"Could not add character.");}
-    finally{setWorldManagerBusy(false);}
-  }
-  async function generateManagedCharacter(prompt:string) {
-    if(!worldManager)return;
-    setWorldManagerBusy(true);
-    try{await post("/worlds/"+worldManager.id+"/characters/generate",{prompt});await refreshManagedWorld(worldManager.id);notify("New character generated and added to the world.");}
-    catch(error){notify(error instanceof Error?error.message:"Could not generate character.");}
-    finally{setWorldManagerBusy(false);}
-  }
 
   useEffect(() => {
     let alive = true;
@@ -302,6 +187,9 @@ export default function App() {
           try{
             const entered=await post<{world:World;characters:Array<{id:string;name:string;username:string;avatarUrl:string|null}>}>("/world-session/enter",{worldId:savedSession.session.worldId});
             if(!alive)return;
+            const profileResult=await api<{profile:User}>("/worlds/"+savedSession.session.worldId+"/profile");
+            if(!alive)return;
+            setUser(profileResult.profile);
             const world=entered.world;
             setActiveWorldId(world.id);setActiveWorldCast(entered.characters.slice(0,12).map(ch=>({id:ch.id,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl})));setWorldDetail(world);setFeedTab("World");
             setJobWorld(current=>current?.name?current:{name:world.name});
@@ -310,7 +198,7 @@ export default function App() {
             setActiveWorldId(null);setActiveWorldCast([]);setWorldDetail(null);
           }
         }
-      } catch { /* An unauthenticated visitor is shown the sign-in screen. */ }
+      } catch (error) { setPageError(error instanceof Error ? error.message : "Could not connect to the local InstaChat server."); }
       finally {
         const delay=window.matchMedia("(prefers-reduced-motion: reduce)").matches?60:950;
         window.setTimeout(()=>{
@@ -396,41 +284,13 @@ export default function App() {
     if (postId) setOpenedPostId(postId);
   }, [user]);
 
-  async function authenticated(userValue: User) {
-    setUser(userValue);
-    try {
-      await loadSocial();
-      const latest = await api<{ job: GenerationJob | null; worldName: string | null }>("/generation/latest");
-      if (latest.job) {
-        setJob(latest.job);
-        setJobWorld({ name: latest.worldName || "Your world" });
-      }
-    } catch { /* Page-level empty states can recover on refresh. */ }
-    setPage("home");
-  }
-
-  async function signOut() {
-    await post("/auth/logout");
-    setUser(null); setPosts([]); setStories([]); setWorlds([]); setCharacters([]);
-    setConversations([]); setJob(null); setPage("home");
-  }
 
   async function publishPost(event: FormEvent) {
     event.preventDefault();
-    if (!composer.trim()&&!composerImageFile&&!composerImagePrompt.trim()) return;
+    if (!composer.trim()) return;
     try {
-      const created=await post<{id:string}>("/posts", {
-        content:composer.trim()||" ",
-        worldId:activeWorldId,
-        mediaKind:composerImageMode,
-        imagePrompt:composerImageMode==="prompt"?composerImagePrompt.trim():undefined
-      });
-      if(composerImageMode==="upload"&&composerImageFile){
-        const dataBase64=await readImageAsDataUrl(composerImageFile);
-        await post("/assets/upload",{mimeType:composerImageFile.type,dataBase64,targetType:"post",targetId:created.id,attribution:"User-uploaded post image"});
-      }
-      setComposer("");setComposerImageMode("none");setComposerImageFile(null);setComposerImagePrompt("");
-      await loadSocial();notify("Post shared.");
+      await post("/posts", { content: composer.trim(), worldId: activeWorldId });
+      setComposer(""); await loadSocial(); notify("Post shared.");
     } catch (err) { notify(err instanceof Error ? err.message : "Could not publish post."); }
   }
 
@@ -546,15 +406,23 @@ export default function App() {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     try {
-      const result = await api<{ user: User }>("/profile", {
-        method: "PATCH",
-        body: JSON.stringify({
-          displayName: String(form.get("displayName") || ""),
-          bio: String(form.get("bio") || ""),
-          avatarUrl: String(form.get("avatarUrl") || "").trim() || null
-        })
-      });
-      setUser(result.user);
+      const profileInput = {
+        username: String(form.get("username") || ""),
+        displayName: String(form.get("displayName") || ""),
+        bio: String(form.get("bio") || ""),
+        avatarUrl: String(form.get("avatarUrl") || "").trim() || null
+      };
+      if (activeWorldId) {
+        const result = await api<{ profile: User }>("/worlds/" + activeWorldId + "/profile", {
+          method: "PATCH", body: JSON.stringify(profileInput)
+        });
+        setUser(result.profile);
+      } else {
+        const result = await api<{ user: User }>("/profile", {
+          method: "PATCH", body: JSON.stringify({displayName:profileInput.displayName,bio:profileInput.bio,avatarUrl:profileInput.avatarUrl})
+        });
+        setUser(result.user);
+      }
       setShowProfileEditor(false);
       notify("Profile updated.");
     } catch (err) { notify(err instanceof Error ? err.message : "Could not update profile."); }
@@ -593,17 +461,24 @@ export default function App() {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     try {
-      const result = await post<{ worldId: string; generation: GenerationJob }>("/worlds", {
+      const result = await post<{ worldId: string; generation: GenerationJob; profile: User }>("/worlds", {
         name: String(form.get("name") || ""),
         description: String(form.get("description") || ""),
         setting: String(form.get("setting") || ""),
         genre: String(form.get("genre") || ""),
         timePeriod: String(form.get("period") || ""),
-        playerPersona: { name: user?.display_name }
+        playerPersona: { name: String(form.get("profileName") || user?.display_name || "") },
+        profile: {
+          username: String(form.get("profileUsername") || ""),
+          displayName: String(form.get("profileName") || ""),
+          bio: String(form.get("profileBio") || ""),
+          avatarUrl: String(form.get("profileAvatarUrl") || "").trim() || null
+        }
       });
+      setUser(result.profile);
       setJob(result.generation);
       setJobWorld({ name: String(form.get("name") || "") });
-      setShowCreateWorld(false); setPage("home"); setActiveWorldId(null); notify("World saved. Generation has started.");
+      setShowCreateWorld(false); setPage("home"); setActiveWorldId(result.worldId); setFeedTab("World"); notify("World saved. Generation has started.");
       void loadSocial();
     } catch (err) { notify(err instanceof Error ? err.message : "Could not create world."); }
   }
@@ -722,14 +597,13 @@ export default function App() {
   }
 
   if (!user) return <div className="root-shell">
-    <AuthView onAuth={authenticated} />
-    <AnimatePresence>
-      {splashVisible && <motion.div key="splash" className="splash-screen" initial={{ opacity: 1 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.42, ease: [0.4, 0, 1, 1] }}>
+    {splashVisible ? <AnimatePresence>
+      <motion.div key="splash" className="splash-screen" initial={{ opacity: 1 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.42, ease: [0.4, 0, 1, 1] }}>
         <motion.div className="splash-logo" initial={{ opacity: 0, scale: 0.82 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.8, ease: [0.2, 0, 0, 1] }}>
           <Camera size={46} strokeWidth={1.8} />
         </motion.div>
-      </motion.div>}
-    </AnimatePresence>
+      </motion.div>
+    </AnimatePresence> : <div className="startup-error"><strong>InstaChat could not connect.</strong><p>Check that the local development server is running, then refresh this page.</p><button className="primary-button" onClick={()=>window.location.reload()}>Retry</button></div>}
   </div>;
 
 
@@ -766,7 +640,6 @@ export default function App() {
           <button onClick={() => { setPage("investigations"); setShowMore(false); }}><Compass size={17} /> Investigations</button>
           <button onClick={() => { setPage("characters"); setShowMore(false); }}><Users size={17} /> Character library</button>
           <button onClick={() => { setPage("profile"); setShowMore(false); }}><UserRound size={17} /> Your profile</button>
-          <button onClick={() => { void signOut(); }}><LogOut size={17} /> Log out</button>
         </div>}
       </div>
     </aside>
@@ -775,16 +648,13 @@ export default function App() {
       <AnimatePresence mode="wait" initial={false}>
         <motion.div key={page} className="page-transition-shell" initial={{opacity:0,y:7}} animate={{opacity:1,y:0}} exit={{opacity:0,y:-5}} transition={{duration:.17,ease:[.2,.7,.2,1]}}>
       {page === "home" && <HomePage user={user} posts={posts} stories={stories} feedTab={feedTab} setFeedTab={setFeedTab}
-        composer={composer} setComposer={setComposer} publishPost={publishPost}
-        composerImageMode={composerImageMode} setComposerImageMode={setComposerImageMode}
-        composerImageFile={composerImageFile} setComposerImageFile={setComposerImageFile}
-        composerImagePrompt={composerImagePrompt} setComposerImagePrompt={setComposerImagePrompt} toggleLike={toggleLike} toggleSave={toggleSave} repostPost={repostPost} sharePost={sharePost}
+        composer={composer} setComposer={setComposer} publishPost={publishPost} toggleLike={toggleLike} toggleSave={toggleSave} repostPost={repostPost} sharePost={sharePost}
         openComments={openComments} commenting={commenting} comments={comments} commentDraft={commentDraft}
         setCommentDraft={setCommentDraft} submitComment={submitComment} setStoryIndex={setStoryIndex}
         setShowStoryForm={setShowStoryForm} activeWorld={worlds.find(w => w.id === activeWorldId) ?? null} worlds={worlds}
         setActiveWorldId={setActiveWorldId} updateClock={updateWorldClock} job={job} jobWorld={jobWorld}
-        onCreateWorld={()=>setShowCreateWorld(true)} onViewWorlds={()=>setPage("worlds")} onEnterWorld={enterWorld} onExitWorld={exitWorld} onResumeWorld={loadJob} onManageWorld={openWorldManager} />}
-      {page === "worlds" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={world=>void enterWorld(world)} onManage={openWorldManager} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld}
+        onCreateWorld={()=>setShowCreateWorld(true)} onViewWorlds={()=>setPage("worlds")} onEnterWorld={enterWorld} onExitWorld={exitWorld} onResumeWorld={loadJob} />}
+      {page === "worlds" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={world=>void enterWorld(world)} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld}
         onRetry={async () => {
           if (!job) return;
           try { const result = await post<{ job: GenerationJob }>("/generation/" + job.id + "/retry"); setJob(result.job); }
@@ -810,7 +680,7 @@ export default function App() {
         }} onDeleted={async () => {
           const p = await api<{ providers: Provider[] }>("/settings/ai/providers"); setProviders(p.providers); notify("Provider removed.");
         }} />}
-      {page === "world" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={w => { setWorldDetail(w); setActiveWorldId(w.id); setPage("home"); }} onManage={openWorldManager} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld} onRetry={() => undefined} onOpenSettings={() => setPage("settings")} worldDetail={worldDetail} updateClock={updateWorldClock} />}
+      {page === "world" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={w => { setWorldDetail(w); setActiveWorldId(w.id); setPage("home"); }} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld} onRetry={() => undefined} onOpenSettings={() => setPage("settings")} worldDetail={worldDetail} updateClock={updateWorldClock} />}
         </motion.div>
       </AnimatePresence>
     </main>
@@ -823,17 +693,16 @@ export default function App() {
     {showPostForm && <Modal title="Create post" onClose={() => setShowPostForm(false)}>
       <form className="stack-form" onSubmit={event=>{void publishPost(event);setShowPostForm(false);}}>
         <div className="create-post-author"><Avatar src={user.avatar_url} name={user.display_name}/><div><strong>{user.display_name}</strong><small>@{user.username} · {activeWorldId?worldDetail?.name??"Current world":"Personal feed"}</small></div></div>
-        <label><textarea value={composer} onChange={event=>setComposer(event.target.value)} rows={5} maxLength={400} placeholder="What's happening?" autoFocus/></label>
-        <ComposerMediaControls mode={composerImageMode} setMode={setComposerImageMode} file={composerImageFile} setFile={setComposerImageFile} prompt={composerImagePrompt} setPrompt={setComposerImagePrompt}/>
-        <div className="create-post-footer"><span>{composer.length}/400</span><button className="primary-button" disabled={!composer.trim()&&!composerImageFile&&!composerImagePrompt.trim()}>Share</button></div>
+        <label><textarea value={composer} onChange={event=>setComposer(event.target.value)} rows={5} maxLength={400} placeholder="What's happening?" required autoFocus/></label>
+        <div className="create-post-footer"><span>{composer.length}/400</span><button className="primary-button" disabled={!composer.trim()}>Share</button></div>
       </form>
     </Modal>}
-    {worldManager&&<WorldManagerModal world={worldManager} busy={worldManagerBusy} characters={characters}
-      onClose={()=>setWorldManager(null)} onSave={updateManagedWorld} onReset={()=>void resetManagedWorld()}
-      onDelete={()=>void deleteManagedWorld()} onRemoveCharacter={id=>void removeManagedCharacter(id)}
-      onAddCharacter={id=>void addManagedCharacter(id)} onGenerateCharacter={prompt=>void generateManagedCharacter(prompt)} />}
     {showCreateWorld && <Modal title="Create a world" onClose={() => setShowCreateWorld(false)}>
       <form className="stack-form" onSubmit={createWorld}>
+        <div className="form-section-heading"><strong>Your profile in this world</strong><span>This identity is separate from your profiles in other worlds.</span></div>
+        <div className="form-row"><label>Username<input name="profileUsername" required minLength={3} maxLength={24} pattern="[A-Za-z0-9_.]+" defaultValue={user?.username || ""} placeholder="your_username" /></label><label>Name<input name="profileName" required maxLength={60} defaultValue={user?.display_name || ""} placeholder="Your name" /></label></div>
+        <label>Bio (optional)<textarea name="profileBio" rows={2} maxLength={160} defaultValue={user?.bio || ""} placeholder="A little about you in this world..." /></label>
+        <label>Profile image URL (optional)<input name="profileAvatarUrl" type="url" maxLength={1000} defaultValue={user?.avatar_url || ""} placeholder="https://..." /></label>
         <label>World name<input name="name" required minLength={2} maxLength={80} placeholder="Northwood University" /></label>
         <label>Scenario<textarea name="description" required minLength={10} maxLength={5000} rows={5} placeholder="Describe the setting, characters, their relationships, daily life and the kind of social world you want..." /></label>
         <div className="form-row"><label>Setting<input name="setting" placeholder="Sydney, Australia" /></label><label>Genre<input name="genre" placeholder="Contemporary social drama" /></label></div>
@@ -855,10 +724,11 @@ export default function App() {
 
     {showProfileEditor && <Modal title="Edit profile" onClose={() => setShowProfileEditor(false)}>
       <form className="stack-form" onSubmit={saveProfile}>
-        <label>Display name<input name="displayName" required maxLength={60} defaultValue={user.display_name} /></label>
+        <label>Username<input name="username" required minLength={3} maxLength={24} pattern="[A-Za-z0-9_.]+" defaultValue={user.username} /></label>
+        <label>Name<input name="displayName" required maxLength={60} defaultValue={user.display_name} /></label>
         <label>Bio<textarea name="bio" rows={3} maxLength={160} defaultValue={user.bio} /></label>
         <label>Avatar image URL<input name="avatarUrl" type="url" maxLength={1000} defaultValue={user.avatar_url || ""} placeholder="https://..." /></label>
-        <label>Upload profile picture<input type="file" accept="image/jpeg,image/png,image/webp" onChange={uploadProfileAvatar} /></label>
+        {!activeWorldId && <label>Upload profile picture<input type="file" accept="image/jpeg,image/png,image/webp" onChange={uploadProfileAvatar} /></label>}
         <p className="form-hint">JPEG, PNG or WebP · maximum 700 KB. Uploaded images are stored by the server.</p>
         <button className="primary-button full-width">Save profile</button>
       </form>
@@ -876,10 +746,10 @@ export default function App() {
       onPrevious={() => setStoryIndex(Math.max(0, storyIndex - 1))} onNext={() => setStoryIndex(storyIndex >= stories.length - 1 ? null : storyIndex + 1)}
       onReact={async reaction=>{try{await post("/stories/"+stories[storyIndex].id+"/react",{reaction});notify("Story reaction sent.");}catch(err){notify(err instanceof Error?err.message:"Could not react to story.");}}} />}
 
-    {showAccountSwitcher && <Modal title="Switch account" onClose={() => setShowAccountSwitcher(false)}>
+    {showAccountSwitcher && <Modal title="Your world profile" onClose={() => setShowAccountSwitcher(false)}>
       <div className="account-row"><Avatar src={user.avatar_url} name={user.display_name} /><div><strong>{user.display_name}</strong><span>@{user.username}</span></div><CheckCircle2 className="brand-icon" size={18} /></div>
-      <button className="secondary-button full-width" onClick={() => { setShowAccountSwitcher(false); void signOut(); }}>Sign in to another account</button>
-      <p className="form-hint">Account switching keeps your saved sessions separate. Sign out to use another account on this browser.</p>
+      <button className="secondary-button full-width" onClick={() => { setShowAccountSwitcher(false); setShowProfileEditor(true); }}>Edit this world's profile</button>
+      <p className="form-hint">Each world has its own name, username, bio and optional profile image. Your profiles stay separate between worlds.</p>
     </Modal>}
     {openedPostId && <PostDetailModal postId={openedPostId} onClose={closePostDetail} onShare={sharePost} notify={notify} />}
     {openedProfileId && <ProfileDetailModal userId={openedProfileId} onClose={() => setOpenedProfileId(null)} onOpenPost={id => { setOpenedProfileId(null); openPost(id); }} onMessage={startUserConversation} />}
@@ -899,9 +769,9 @@ export default function App() {
   </div>;
 }
 
-function WorldHub({worlds,activeWorld,job,jobWorld,onCreate,onView,onEnter,onExit,onResume,onManage}:{
+function WorldHub({worlds,activeWorld,job,jobWorld,onCreate,onView,onEnter,onExit,onResume}:{
   worlds:World[];activeWorld:World|null;job:GenerationJob|null;jobWorld:{name:string;characters?:Character[]}|null;
-  onCreate:()=>void;onView:()=>void;onEnter:(world:{id:string;name:string})=>void;onExit:()=>void;onResume:(id:string,name:string)=>void;onManage:(world:{id:string;name:string})=>void;
+  onCreate:()=>void;onView:()=>void;onEnter:(world:{id:string;name:string})=>void;onExit:()=>void;onResume:(id:string,name:string)=>void;
 }) {
   return <section className={"world-hub"+(activeWorld?" is-active":"")}>
     <div className="world-hub-heading">
@@ -917,12 +787,12 @@ function WorldHub({worlds,activeWorld,job,jobWorld,onCreate,onView,onEnter,onExi
     {job&&job.status!=="completed"&&<GenerationPanel job={job} worldName={jobWorld?.name??"Your world"} onRetry={()=>onResume(job.id,jobWorld?.name??"Your world")} onOpenSettings={onView}/>}
     {activeWorld?<div className="world-active-summary">
       <div className="world-active-meta"><span className="world-live-dot"/><strong>World session active</strong><small>Day {activeWorld.dayNumber} · {activeWorld.currentDate} · {activeWorld.currentTime}</small></div>
-      <div className="world-hub-actions"><button className="text-button" onClick={()=>onManage(activeWorld)}>Manage <SettingsIcon size={14}/></button><button className="text-button" onClick={onView}>Switch world <ArrowUpRight size={14}/></button></div>
+      <button className="text-button" onClick={onView}>Switch world <ArrowUpRight size={14}/></button>
     </div>:<div className="world-hub-list">
       {worlds.slice(0,4).map(world=><div className="world-hub-row" key={world.id}>
         <span className="world-hub-icon"><Globe2 size={18}/></span>
         <div><strong>{world.name}</strong><small>{world.characterCount} characters · Day {world.dayNumber} · {world.currentTime}</small></div>
-        <div className="world-hub-row-actions"><button className="text-button" onClick={()=>onManage(world)}>Manage</button><button className="text-button" onClick={()=>onEnter(world)}>Enter <ArrowRight size={14}/></button></div>
+        <button className="text-button" onClick={()=>onEnter(world)}>Enter <ArrowRight size={14}/></button>
       </div>)}
       {!worlds.length&&<p className="world-hub-empty">Your worlds will appear here after you create one.</p>}
       <button className="world-hub-view" onClick={onView}>View all worlds <ArrowUpRight size={14}/></button>
@@ -930,40 +800,21 @@ function WorldHub({worlds,activeWorld,job,jobWorld,onCreate,onView,onEnter,onExi
   </section>;
 }
 
-function ComposerMediaControls({mode,setMode,file,setFile,prompt,setPrompt}:{
-  mode:"none"|"upload"|"prompt";setMode:(v:"none"|"upload"|"prompt")=>void;
-  file:File|null;setFile:(v:File|null)=>void;prompt:string;setPrompt:(v:string)=>void;
-}) {
-  return <div className="composer-media-tools">
-    <label className={"composer-media-choice"+(mode==="upload"?" active":"")}>
-      <ImagePlus size={16}/><span>Upload real image</span>
-      <input type="file" accept="image/jpeg,image/png,image/webp" onChange={event=>{const next=event.target.files?.[0]??null;setFile(next);setMode(next?"upload":"none");}}/>
-    </label>
-    <button type="button" className={"composer-media-choice"+(mode==="prompt"?" active":"")} onClick={()=>{setMode(mode==="prompt"?"none":"prompt");setFile(null);}}><Sparkles size={15}/> Mock image prompt</button>
-    {mode==="upload"&&file&&<div className="composer-media-selected"><Image size={14}/><span>{file.name}</span><button type="button" onClick={()=>{setFile(null);setMode("none");}}><X size={13}/></button></div>}
-    {mode==="prompt"&&<label className="composer-mock-prompt"><span>Describe the image mock-up</span><textarea rows={2} maxLength={1200} value={prompt} onChange={event=>setPrompt(event.target.value)} placeholder="A candid photo of a blue-hour city skyline from a rooftop…"/></label>}
-    <span className="composer-media-hint">Photos stay attached to the post. Prompt images are saved as a mock visual brief.</span>
-  </div>;
-}
-
 function HomePage(props: {
   user: User; posts: PostItem[]; stories: Story[]; feedTab: string; setFeedTab: (v: string) => void;
   composer: string; setComposer: (v: string) => void; publishPost: (e: FormEvent) => void;
-  composerImageMode:"none"|"upload"|"prompt";setComposerImageMode:(v:"none"|"upload"|"prompt")=>void;
-  composerImageFile:File|null;setComposerImageFile:(v:File|null)=>void;
-  composerImagePrompt:string;setComposerImagePrompt:(v:string)=>void;
   toggleLike: (p: PostItem) => void; toggleSave: (p: PostItem) => void; repostPost: (p: PostItem) => void; sharePost: (p: PostItem) => void; openComments: (p: PostItem) => void;
   commenting: string | null; comments: Record<string, Comment[]>; commentDraft: string; setCommentDraft: (v: string) => void;
   submitComment: (id: string, e: FormEvent) => void; setStoryIndex: (v: number) => void; setShowStoryForm: (v: boolean) => void;
   activeWorld: World | null; worlds: World[]; setActiveWorldId: (v: string | null) => void;
   updateClock: (v: "pause" | "resume" | "advance") => void;
   job:GenerationJob|null;jobWorld:{name:string;characters?:Character[]}|null;
-  onCreateWorld:()=>void;onViewWorlds:()=>void;onEnterWorld:(world:{id:string;name:string})=>void;onExitWorld:()=>void;onResumeWorld:(id:string,name:string)=>void;onManageWorld:(world:{id:string;name:string})=>void;
+  onCreateWorld:()=>void;onViewWorlds:()=>void;onEnterWorld:(world:{id:string;name:string})=>void;onExitWorld:()=>void;onResumeWorld:(id:string,name:string)=>void;
 }) {
   return <div className="content-grid">
     <section className="feed-column">
       <WorldHub worlds={props.worlds} activeWorld={props.activeWorld} job={props.job} jobWorld={props.jobWorld}
-        onCreate={props.onCreateWorld} onView={props.onViewWorlds} onEnter={props.onEnterWorld} onExit={props.onExitWorld} onResume={props.onResumeWorld} onManage={props.onManageWorld}/>
+        onCreate={props.onCreateWorld} onView={props.onViewWorlds} onEnter={props.onEnterWorld} onExit={props.onExitWorld} onResume={props.onResumeWorld}/>
       <div className="story-rail">
         <button className="story-item" onClick={() => props.setShowStoryForm(true)}>
           <span className="story-add-wrap"><Avatar src={props.user.avatar_url} name={props.user.display_name} size="lg" /><span className="add-bubble"><Plus size={13} /></span></span>
@@ -990,11 +841,8 @@ function HomePage(props: {
               <span>{props.composer.length}/400</span>
               <span className="composer-destination">{props.activeWorld ? <><Globe2 size={13}/>{props.activeWorld.name}</> : "Personal feed"}</span>
             </div>
-            <button className="primary-button post-button" disabled={!props.composer.trim()&&!props.composerImageFile&&!props.composerImagePrompt.trim()}>Post</button>
+            <button className="primary-button post-button" disabled={!props.composer.trim()}>Post</button>
           </div>
-          <ComposerMediaControls mode={props.composerImageMode} setMode={props.setComposerImageMode}
-            file={props.composerImageFile} setFile={props.setComposerImageFile}
-            prompt={props.composerImagePrompt} setPrompt={props.setComposerImagePrompt}/> 
         </div>
       </form>
       <div className="post-list">
@@ -1045,7 +893,7 @@ function HomePage(props: {
 }
 
 function WorldsPage(props: {
-  worlds: World[]; onCreate: () => void; onOpen: (w: World) => void; onManage:(w:World)=>void; onResume: (id: string, name: string) => void;
+  worlds: World[]; onCreate: () => void; onOpen: (w: World) => void; onResume: (id: string, name: string) => void;
   onRefresh: () => Promise<void>; job: GenerationJob | null; jobWorld: { name: string; characters?: Character[] } | null;
   onRetry: () => void; onOpenSettings: () => void; worldDetail: World | null;
   updateClock: (v: "pause" | "resume" | "advance") => void;
@@ -1058,7 +906,7 @@ function WorldsPage(props: {
       <div className="world-list">{props.worlds.map(world => <div className="world-row" key={world.id}>
         <div className="world-symbol"><Globe2 size={20} /></div>
         <div className="world-info"><strong>{world.name}</strong><p>{world.description}</p><span>{world.characterCount} characters · Day {world.dayNumber} · {world.currentTime}</span></div>
-        <div className="world-row-actions"><button className="text-button" onClick={() => props.onManage(world)}>Manage <SettingsIcon size={14}/></button><button className="text-button" onClick={() => props.onOpen(world)}>Open <ArrowUpRight size={15} /></button></div>
+        <button className="text-button" onClick={() => props.onOpen(world)}>Open <ArrowUpRight size={15} /></button>
       </div>)}</div>}
     {props.worldDetail && <div className="world-detail-strip"><div><span className="eyebrow">SELECTED WORLD</span><h2>{props.worldDetail.name}</h2><p>Day {props.worldDetail.dayNumber} · {props.worldDetail.currentDate} · {props.worldDetail.currentTime}</p></div>
       <div className="clock-actions"><button className="secondary-button" onClick={() => props.updateClock(props.worldDetail?.paused ? "resume" : "pause")}>{props.worldDetail.paused ? <Play size={15} /> : <Pause size={15} />}{props.worldDetail.paused ? "Resume clock" : "Pause clock"}</button><button className="secondary-button" onClick={() => props.updateClock("advance")}>Advance time</button></div>
@@ -1669,63 +1517,6 @@ function ProfileDetailModal({userId,onClose,onOpenPost,onMessage}:{
       <div className="profile-detail-head"><Avatar src={detail.user.avatarUrl} name={detail.user.displayName} size="xl"/><div><h2>{detail.user.username}</h2><strong>{detail.user.displayName}</strong><p>{detail.user.bio||"No bio added yet."}</p><span>{detail.user.postCount} posts</span><button className="primary-button" onClick={()=>{onClose();onMessage(detail.user.id,detail.user.displayName);}}><MessageCircle size={15}/> Message</button></div></div>
       <div className="profile-detail-posts"><strong>Posts</strong>{detail.posts.length?detail.posts.map(item=><button key={item.id} onClick={()=>onOpenPost(item.id)}><span>{item.content}</span><small>{Boolean(item.hacked)&&<span className="hacked-badge"><ShieldCheck size={10}/> HACKED · </span>}{item.likeCount} likes · {item.commentCount} comments</small><ArrowUpRight size={15}/></button>):<p className="muted small">No posts available.</p>}</div>
     </>}
-  </Modal>;
-}
-
-function WorldManagerModal({world,busy,characters,onClose,onSave,onReset,onDelete,onRemoveCharacter,onAddCharacter,onGenerateCharacter}:{
-  world:WorldManagerData;busy:boolean;characters:Character[];
-  onClose:()=>void;onSave:(event:FormEvent<HTMLFormElement>)=>void;
-  onReset:()=>void;onDelete:()=>void;onRemoveCharacter:(id:string)=>void;onAddCharacter:(id:string)=>void;onGenerateCharacter:(prompt:string)=>void;
-}) {
-  const [libraryId,setLibraryId]=useState("");
-  const [newCharacterPrompt,setNewCharacterPrompt]=useState("");
-  const used=new Set(world.characters.map(item=>item.id));
-  const available=characters.filter(item=>!used.has(item.id));
-  const scenario=world.scenario??{};
-  return <Modal title="Manage world" onClose={onClose}>
-    <div className="world-manager-modal">
-      <form className="stack-form" onSubmit={onSave}>
-        <span className="eyebrow">WORLD SETTINGS</span>
-        <label>World name<input name="name" defaultValue={world.name} required maxLength={80}/></label>
-        <label>Scenario<textarea name="description" defaultValue={world.description} rows={5} maxLength={5000}/></label>
-        <div className="form-row">
-          <label>Setting<input name="setting" defaultValue={String(scenario.setting??"")}/></label>
-          <label>Genre<input name="genre" defaultValue={String(scenario.genre??"")}/></label>
-        </div>
-        <label>Time period<input name="timePeriod" defaultValue={String(scenario.timePeriod??"")}/></label>
-        <button className="primary-button full-width" disabled={busy}>Save world details</button>
-      </form>
-      <div className="world-manager-section">
-        <div className="section-subheading"><h3>Characters in this world</h3><span>{world.characters.length}</span></div>
-        <div className="world-manager-character-list">
-          {world.characters.map(character=><div className="world-manager-character" key={character.id}>
-            <Avatar name={character.name} src={character.avatarUrl} size="sm"/>
-            <span><strong>{character.name}</strong><small>@{character.username} · {character.role}</small></span>
-            {character.username.toLowerCase()!=="godfather"&&<button className="icon-button danger-hover" disabled={busy} title="Remove from this world" onClick={()=>{if(window.confirm("Remove "+character.name+" from this world?"))onRemoveCharacter(character.id);}}><X size={16}/></button>}
-          </div>)}
-        </div>
-        {available.length>0&&<div className="world-manager-add-row">
-          <select value={libraryId} onChange={event=>setLibraryId(event.target.value)}>
-            <option value="">Add from character library…</option>
-            {available.map(character=><option key={character.id} value={character.id}>{character.name} · @{character.username}</option>)}
-          </select>
-          <button className="secondary-button" disabled={busy||!libraryId} onClick={()=>onAddCharacter(libraryId)}>Add</button>
-        </div>}
-        <div className="world-manager-generate">
-          <label>Generate a new character from a prompt<textarea value={newCharacterPrompt} onChange={event=>setNewCharacterPrompt(event.target.value)} maxLength={1200} rows={3} placeholder="A stranger who goes viral after posting about…"/></label>
-          <button className="secondary-button" disabled={busy||newCharacterPrompt.trim().length<4} onClick={()=>{onGenerateCharacter(newCharacterPrompt.trim());setNewCharacterPrompt("");}}><Sparkles size={14}/> Generate and add</button>
-        </div>
-      </div>
-      <div className="world-manager-danger">
-        <div><strong>Restart world</strong><small>Restore the original setting, cast, relationships and day one. All progress is removed.</small></div>
-        <button className="secondary-button danger-button" disabled={busy} onClick={()=>{if(window.confirm("Restart this entire world from its original generation? All posts, reactions, DMs, memories and progress in this world will be reset."))onReset();}}>Restart progress</button>
-      </div>
-      <div className="world-manager-danger">
-        <div><strong>Delete world</strong><small>Permanently remove this world and its saved social history.</small></div>
-        <button className="secondary-button danger-button" disabled={busy} onClick={()=>{if(window.confirm("Permanently delete "+world.name+"? This cannot be undone."))onDelete();}}>Delete world</button>
-      </div>
-      {busy&&<p className="muted small"><LoaderCircle size={14} className="spin"/> Saving changes…</p>}
-    </div>
   </Modal>;
 }
 

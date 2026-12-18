@@ -14,6 +14,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY,username TEXT NOT NULL COLLATE NOCASE UNIQUE,display_name TEXT NOT NULL,bio TEXT NOT NULL DEFAULT '',avatar_url TEXT,password_hash TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires_at TEXT NOT NULL,created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS worlds (id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',scenario_json TEXT NOT NULL,current_date TEXT NOT NULL,current_time TEXT NOT NULL,day_number INTEGER NOT NULL DEFAULT 1,paused INTEGER NOT NULL DEFAULT 0,time_scale REAL NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS world_profiles (world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,username TEXT NOT NULL COLLATE NOCASE,display_name TEXT NOT NULL,bio TEXT NOT NULL DEFAULT '',avatar_url TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(world_id,user_id),UNIQUE(world_id,username));
   CREATE TABLE IF NOT EXISTS characters (id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,username TEXT NOT NULL,bio TEXT NOT NULL DEFAULT '',avatar_url TEXT,kind TEXT NOT NULL DEFAULT 'original',personality_json TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS world_characters (world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,role TEXT NOT NULL DEFAULT 'member',local_context_json TEXT NOT NULL DEFAULT '{}',joined_at TEXT NOT NULL,PRIMARY KEY(world_id,character_id));
   CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,world_id TEXT REFERENCES worlds(id) ON DELETE CASCADE,content TEXT NOT NULL,visibility TEXT NOT NULL DEFAULT 'public',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
@@ -523,3 +524,6 @@ ensureColumn("notifications", "world_id TEXT");
 ensureColumn("investigation_clues", "solution TEXT NOT NULL DEFAULT ''");
 
 ensureColumn("character_autonomy", "last_post_at TEXT");
+
+// Preserve existing worlds by creating a default in-world identity for each owner.
+db.prepare("INSERT OR IGNORE INTO world_profiles (world_id,user_id,username,display_name,bio,avatar_url,created_at,updated_at) SELECT w.id,w.owner_id,u.username,u.display_name,u.bio,u.avatar_url,w.created_at,w.updated_at FROM worlds w JOIN users u ON u.id=w.owner_id").run();

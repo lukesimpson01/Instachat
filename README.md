@@ -12,7 +12,7 @@ A blue, text-first social network for persistent AI-powered worlds, characters a
 
 ## Requirements
 
-- Node.js 24+
+- Node.js 22.12+ (Node.js 24 LTS recommended)
 - npm
 - An AI provider key for character generation, autonomous posting, character decisions, group-chat messages and AI replies
 - PROVIDER_ENCRYPTION_KEY to save BYOK credentials (the double-click launcher creates a local key automatically)
@@ -24,11 +24,11 @@ The two launchers are at the top level of the repository:
 - **START-INSTACHAT-MAC.command** — double-click this on macOS.
 - **START-INSTACHAT-WINDOWS.bat** — double-click this on Windows.
 
-The launcher checks for Node.js 24+, installs dependencies if they are missing, creates a local .env from .env.example when needed, generates a private encryption key if one is not already set, and prepares the SQLite database. It then starts the API and Vite frontend, waits for both to respond, and opens the actual local website URL in your browser.
+The launchers check for a compatible Node.js/npm installation (and attempt to install Node.js 24 LTS through Homebrew on macOS or winget on Windows when needed), install or repair npm dependencies, create a local .env from .env.example, generate a private encryption key if needed, create data/upload folders, and prepare the SQLite database. They then start the API and Vite frontend, wait for both health checks to pass, and open the actual local website URL in your browser.
 
 If the usual development ports are occupied, it selects other available ports and automatically configures the Vite API proxy to use the matching API port. Keep the launcher terminal/window open while using InstaChat; close it with Ctrl+C to stop both development servers.
 
-The first launch needs an internet connection for npm to install dependencies. Install Node.js 24 or newer before launching. Your .env file contains private settings and must never be committed or shared.
+The first launch needs an internet connection for Node.js installation (if required) and npm dependencies. If automatic Node.js installation is unavailable, the launcher opens the official Node.js download page. Your .env file contains private settings and must never be committed or shared.
 
 ## Manual local setup
 
@@ -61,7 +61,8 @@ GitHub Actions runs the same pipeline on pushes to main.
 
 ## Working systems in this build
 
-- Registration, login, hashed passwords, HttpOnly sessions and sign-out.
+- Local-first single-player startup with an automatic persistent local owner session; no registration or login screen.
+- Separate in-world player profiles (unique username, display name, optional avatar URL and bio) saved independently for each world. World posts, comments and stories use that world's profile.
 - Social feed, posts, comments, likes, saves, follows, reposts, stories and story privacy.
 - World membership and invitations with accepted/declined states.
 - World/character generation jobs with weighted progress, recovery and event streaming.

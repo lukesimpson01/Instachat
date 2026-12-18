@@ -15,6 +15,20 @@ import { isWorldMember, canReadPost } from "./permissions.js";
 
 export const router = Router();
 
+function getWorldProfile(worldId: string, userId: string) {
+  let profile = db.prepare("SELECT user_id AS id,username,display_name,bio,avatar_url FROM world_profiles WHERE world_id=? AND user_id=?")
+    .get(worldId,userId) as {id:string;username:string;display_name:string;bio:string;avatar_url:string|null}|undefined;
+  if (!profile) {
+    const account = userFromRequest(userId);
+    if (!account) throw new Error("Local profile not found.");
+    db.prepare("INSERT OR IGNORE INTO world_profiles (world_id,user_id,username,display_name,bio,avatar_url,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)")
+      .run(worldId,userId,account.username,account.display_name,account.bio,account.avatar_url,now(),now());
+    profile = db.prepare("SELECT user_id AS id,username,display_name,bio,avatar_url FROM world_profiles WHERE world_id=? AND user_id=?")
+      .get(worldId,userId) as typeof profile;
+  }
+  return profile;
+}
+
 type PostRecord = { id:string; ownerId:string; worldId:string|null; content:string; visibility:string; createdAt:string; username:string; displayName:string; avatarUrl:string|null; actorType?:string; actorId?:string|null; mediaUrl?:string|null; imagePrompt?:string|null; mediaKind?:string|null; likeCount:number; commentCount:number; liked?:number; saved?:number };
 
 function recordEvent(input: {
@@ -95,15 +109,15 @@ router.get("/feed", (req, res) => {
   } else if(tab==="Trending") order="likeCount DESC,p.created_at DESC";
   const rows=db.prepare(`
     SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,p.media_url AS mediaUrl,p.image_prompt AS imagePrompt,p.media_kind AS mediaKind,p.media_url AS mediaUrl,p.image_prompt AS imagePrompt,p.media_kind AS mediaKind,
-      CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
-      CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
-      CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
+      CASE WHEN p.actor_type='character' THEN ch.username ELSE COALESCE(wp.username,u.username) END AS username,
+      CASE WHEN p.actor_type='character' THEN ch.name ELSE COALESCE(wp.display_name,u.display_name) END AS displayName,
+      CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE COALESCE(wp.avatar_url,u.avatar_url) END AS avatarUrl,
       p.actor_type AS actorType,p.actor_id AS actorId,p.hacked AS hacked,p.media_url AS mediaUrl,p.image_prompt AS imagePrompt,p.media_kind AS mediaKind,
       (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likeCount,
       (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount,
       EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id=p.id AND l.user_id=?) AS liked,
       EXISTS(SELECT 1 FROM saved_posts s WHERE s.post_id=p.id AND s.user_id=?) AS saved
-    FROM posts p JOIN users u ON u.id=p.owner_id LEFT JOIN characters ch ON p.actor_type='character' AND ch.id=p.actor_id
+    FROM posts p JOIN users u ON u.id=p.owner_id LEFT JOIN world_profiles wp ON wp.world_id=p.world_id AND wp.user_id=p.owner_id LEFT JOIN characters ch ON p.actor_type='character' AND ch.id=p.actor_id
     WHERE ${filter} ORDER BY ${order} LIMIT ?`).all(userId,userId,...params,limit);
   res.json({posts:rows});
 });
@@ -113,27 +127,30 @@ router.get("/posts/:id", (req, res) => {
   const userId = authenticatedId(req);
   const postItem = db.prepare(`
     SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,p.media_url AS mediaUrl,p.image_prompt AS imagePrompt,p.media_kind AS mediaKind,
-      CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
-      CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
-      CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
+      CASE WHEN p.actor_type='character' THEN ch.username ELSE COALESCE(wp.username,u.username) END AS username,
+      CASE WHEN p.actor_type='character' THEN ch.name ELSE COALESCE(wp.display_name,u.display_name) END AS displayName,
+      CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE COALESCE(wp.avatar_url,u.avatar_url) END AS avatarUrl,
       p.actor_type AS actorType,p.actor_id AS actorId,
       (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likeCount,
       (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount,
       EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id=p.id AND l.user_id=?) AS liked,
       EXISTS(SELECT 1 FROM saved_posts s WHERE s.post_id=p.id AND s.user_id=?) AS saved
     FROM posts p JOIN users u ON u.id=p.owner_id
+    LEFT JOIN world_profiles wp ON wp.world_id=p.world_id AND wp.user_id=p.owner_id
     LEFT JOIN characters ch ON p.actor_type='character' AND ch.id=p.actor_id
     WHERE p.id=?
   `).get(userId,userId,req.params.id) as (PostRecord & { ownerId:string;worldId:string|null;visibility:string }) | undefined;
   if (!postItem || !canReadPost(userId,postItem)) return res.status(404).json({error:"Post not found."});
   const comments = db.prepare(`
     SELECT c.id,c.parent_id AS parentId,c.content,c.created_at AS createdAt,
-      CASE WHEN c.actor_type='character' THEN ch.username ELSE u.username END AS username,
-      CASE WHEN c.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
-      CASE WHEN c.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
+      CASE WHEN c.actor_type='character' THEN ch.username ELSE COALESCE(wp.username,u.username) END AS username,
+      CASE WHEN c.actor_type='character' THEN ch.name ELSE COALESCE(wp.display_name,u.display_name) END AS displayName,
+      CASE WHEN c.actor_type='character' THEN ch.avatar_url ELSE COALESCE(wp.avatar_url,u.avatar_url) END AS avatarUrl,
       c.actor_type AS actorType,c.actor_id AS actorId
     FROM comments c
     LEFT JOIN users u ON c.actor_type='user' AND u.id=c.owner_id
+    LEFT JOIN posts p ON p.id=c.post_id
+    LEFT JOIN world_profiles wp ON wp.world_id=p.world_id AND wp.user_id=c.owner_id
     LEFT JOIN characters ch ON c.actor_type='character' AND ch.id=c.actor_id
     WHERE c.post_id=? ORDER BY c.created_at ASC LIMIT 60
   `).all(req.params.id);
@@ -179,12 +196,12 @@ router.get("/posts/:id/views",(req,res)=>{
 router.post("/posts", (req, res) => {
   const userId = authenticatedId(req);
   const parsed = z.object({
-    content: z.string().trim().max(400).default(""),
+    content: z.string().trim().min(1).max(400),
     worldId: z.string().optional().nullable(),
     visibility: z.enum(["public", "followers", "private"]).default("public"),
     mediaKind:z.enum(["none","upload","prompt"]).default("none"),
     imagePrompt:z.string().trim().max(1200).optional()
-  }).refine(value=>Boolean(value.content)||value.mediaKind!=="none",{message:"Add text or an image to your post."}).safeParse(req.body);
+  }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Posts must contain between 1 and 400 characters." });
   if(parsed.data.mediaKind==="prompt"&&!parsed.data.imagePrompt?.trim()) return res.status(400).json({error:"Add text describing the mock image."});
   if (parsed.data.worldId) {
@@ -227,7 +244,7 @@ router.get("/posts/:id/comments", (req, res) => {
   const userId = authenticatedId(req);
   const post = db.prepare("SELECT id,owner_id,world_id,visibility FROM posts WHERE id=?").get(req.params.id) as {id:string;owner_id:string;world_id:string|null;visibility:string}|undefined;
   if (!post || !canReadPost(userId,{ownerId:post.owner_id,worldId:post.world_id,visibility:post.visibility})) return res.status(404).json({ error: "Post not found." });
-  const comments = db.prepare("SELECT c.id,c.parent_id AS parentId,c.content,c.created_at AS createdAt,CASE WHEN c.actor_type='character' THEN ch.username ELSE u.username END AS username,CASE WHEN c.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,CASE WHEN c.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,c.actor_type AS actorType,c.actor_id AS actorId FROM comments c LEFT JOIN users u ON c.actor_type='user' AND u.id=c.owner_id LEFT JOIN characters ch ON c.actor_type='character' AND ch.id=c.actor_id WHERE c.post_id=? ORDER BY c.created_at ASC")
+  const comments = db.prepare("SELECT c.id,c.parent_id AS parentId,c.content,c.created_at AS createdAt,CASE WHEN c.actor_type='character' THEN ch.username ELSE COALESCE(wp.username,u.username) END AS username,CASE WHEN c.actor_type='character' THEN ch.name ELSE COALESCE(wp.display_name,u.display_name) END AS displayName,CASE WHEN c.actor_type='character' THEN ch.avatar_url ELSE COALESCE(wp.avatar_url,u.avatar_url) END AS avatarUrl,c.actor_type AS actorType,c.actor_id AS actorId FROM comments c LEFT JOIN users u ON c.actor_type='user' AND u.id=c.owner_id LEFT JOIN posts p ON p.id=c.post_id LEFT JOIN world_profiles wp ON wp.world_id=p.world_id AND wp.user_id=c.owner_id LEFT JOIN characters ch ON c.actor_type='character' AND ch.id=c.actor_id WHERE c.post_id=? ORDER BY c.created_at ASC")
     .all(req.params.id);
   res.json({ comments });
 });
@@ -251,7 +268,7 @@ router.post("/posts/:id/comments", (req, res) => {
 
 router.get("/stories", (req, res) => {
   const userId = authenticatedId(req);
-  const stories = db.prepare("SELECT s.id,s.owner_id AS ownerId,s.world_id AS worldId,s.content,s.background,s.created_at AS createdAt,s.expires_at AS expiresAt,u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl FROM stories s JOIN users u ON u.id=s.owner_id WHERE s.expires_at>? AND (s.audience='public' OR s.owner_id=? OR (s.audience='followers' AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=s.owner_id))) AND (s.world_id IS NULL OR EXISTS(SELECT 1 FROM worlds w WHERE w.id=s.world_id AND w.owner_id=?) OR EXISTS(SELECT 1 FROM world_members wm WHERE wm.world_id=s.world_id AND wm.user_id=? AND wm.status='active')) ORDER BY s.created_at DESC")
+  const stories = db.prepare("SELECT s.id,s.owner_id AS ownerId,s.world_id AS worldId,s.content,s.background,s.created_at AS createdAt,s.expires_at AS expiresAt,COALESCE(wp.username,u.username) AS username,COALESCE(wp.display_name,u.display_name) AS displayName,COALESCE(wp.avatar_url,u.avatar_url) AS avatarUrl FROM stories s JOIN users u ON u.id=s.owner_id LEFT JOIN world_profiles wp ON wp.world_id=s.world_id AND wp.user_id=s.owner_id WHERE s.expires_at>? AND (s.audience='public' OR s.owner_id=? OR (s.audience='followers' AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=s.owner_id))) AND (s.world_id IS NULL OR EXISTS(SELECT 1 FROM worlds w WHERE w.id=s.world_id AND w.owner_id=?) OR EXISTS(SELECT 1 FROM world_members wm WHERE wm.world_id=s.world_id AND wm.user_id=? AND wm.status='active')) ORDER BY s.created_at DESC")
     .all(now(),userId,userId,userId,userId);
   res.json({ stories });
 });
@@ -310,6 +327,33 @@ router.get("/stories/:id/analytics",(req,res)=>{
   res.json({views,reactions});
 });
 
+router.get("/worlds/:id/profile", (req,res) => {
+  const userId=authenticatedId(req);
+  if(!isWorldMember(req.params.id,userId)) return res.status(404).json({error:"World not found."});
+  res.json({profile:getWorldProfile(req.params.id,userId)});
+});
+
+router.patch("/worlds/:id/profile", (req,res) => {
+  const userId=authenticatedId(req);
+  if(!isWorldMember(req.params.id,userId)) return res.status(404).json({error:"World not found."});
+  const parsed=z.object({
+    username:z.string().trim().min(3).max(24).regex(/^[a-zA-Z0-9_.]+$/),
+    displayName:z.string().trim().min(1).max(60),
+    bio:z.string().max(160).optional(),
+    avatarUrl:z.string().url().max(1000).optional().nullable()
+  }).safeParse(req.body);
+  if(!parsed.success) return res.status(400).json({error:"Use a 3–24 character username, a name, and a bio up to 160 characters."});
+  try {
+    getWorldProfile(req.params.id,userId);
+    db.prepare("UPDATE world_profiles SET username=?,display_name=?,bio=?,avatar_url=?,updated_at=? WHERE world_id=? AND user_id=?")
+      .run(parsed.data.username.toLowerCase(),parsed.data.displayName,parsed.data.bio??"",parsed.data.avatarUrl??null,now(),req.params.id,userId);
+    return res.json({profile:getWorldProfile(req.params.id,userId)});
+  } catch(error) {
+    if(error instanceof Error && error.message.includes("UNIQUE")) return res.status(409).json({error:"That username is already used in this world."});
+    throw error;
+  }
+});
+
 router.get("/worlds", (req, res) => {
   const userId=authenticatedId(req);
   const rows = db.prepare('SELECT w.id,w.name,w.description,w.day_number AS dayNumber,w."current_date" AS currentDate,w."current_time" AS currentTime,w.paused,w.created_at AS createdAt,(SELECT COUNT(*) FROM world_characters wc WHERE wc.world_id=w.id) AS characterCount FROM worlds w WHERE w.owner_id=? OR EXISTS(SELECT 1 FROM world_members wm WHERE wm.world_id=w.id AND wm.user_id=? AND wm.status=\'active\') ORDER BY w.updated_at DESC')
@@ -329,6 +373,12 @@ router.post("/worlds", (req, res) => {
       name: z.string().max(80).optional(),
       personality: z.string().max(500).optional(),
       interests: z.array(z.string().max(80)).max(12).optional()
+    }).optional(),
+    profile: z.object({
+      username: z.string().trim().min(3).max(24).regex(/^[a-zA-Z0-9_.]+$/),
+      displayName: z.string().trim().min(1).max(60),
+      bio: z.string().max(160).optional(),
+      avatarUrl: z.string().url().max(1000).optional().nullable()
     }).optional()
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Add a world name and a scenario with at least 10 characters." });
@@ -342,9 +392,13 @@ router.post("/worlds", (req, res) => {
   db.prepare('INSERT INTO worlds (id,owner_id,name,description,scenario_json,"current_date","current_time",day_number,paused,time_scale,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(id, userId, parsed.data.name, parsed.data.description, JSON.stringify(scenario), stamp.slice(0, 10), stamp.slice(11, 16), 1, 0, 1, stamp, stamp);
   db.prepare("INSERT INTO world_members (world_id,user_id,role,status,joined_at) VALUES(?,?,'owner','active',?)").run(id,userId,stamp);
+  const accountProfile = userFromRequest(userId)!;
+  const worldProfile = parsed.data.profile ?? {username:accountProfile.username,displayName:accountProfile.display_name,bio:accountProfile.bio,avatarUrl:accountProfile.avatar_url};
+  db.prepare("INSERT INTO world_profiles (world_id,user_id,username,display_name,bio,avatar_url,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)")
+    .run(id,userId,worldProfile.username.toLowerCase(),worldProfile.displayName,worldProfile.bio??"",worldProfile.avatarUrl??null,stamp,stamp);
   db.prepare("INSERT INTO world_settings (world_id,settings_json,updated_at) VALUES(?,?,?)").run(id,JSON.stringify({autonomyEnabled:true,socialFrequency:"balanced",proactiveDMs:true,groupChatsEnabled:true,clockEnabled:true,realMinutesPerGameHour:60}),stamp);
   const job = createGenerationJob(userId, id);
-  res.status(201).json({ worldId: id, generation: job });
+  res.status(201).json({ worldId: id, generation: job, profile: getWorldProfile(id,userId) });
 });
 
 router.get("/worlds/:id", (req, res) => {
@@ -353,9 +407,9 @@ router.get("/worlds/:id", (req, res) => {
   const world = db.prepare('SELECT id,name,owner_id AS ownerId,description,scenario_json AS scenario,day_number AS dayNumber,"current_date" AS currentDate,"current_time" AS currentTime,paused,time_scale AS timeScale,created_at AS createdAt FROM worlds WHERE id=?')
     .get(req.params.id) as Record<string, unknown> | undefined;
   if (!world) return res.status(404).json({ error: "World not found." });
-  const characters = db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl,c.personality_json AS personality,c.social_links_json AS socialLinks,wc.role FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,c.name")
+  const characters = db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl,c.personality_json AS personality FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY c.name")
     .all(req.params.id);
-  res.json({ world: { ...world, scenario: JSON.parse(String(world.scenario)) }, characters:characters.map(item=>({...item,personality:JSON.parse(String((item as {personality:string}).personality||"{}")),socialLinks:JSON.parse(String((item as {socialLinks:string}).socialLinks||"{}"))})) });
+  res.json({ world: { ...world, scenario: JSON.parse(String(world.scenario)) }, characters });
 });
 
 router.post("/worlds/:id/generate", (req, res) => {
@@ -588,6 +642,7 @@ router.get("/users/:id", (req, res) => {
       EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id=p.id AND l.user_id=?) AS liked,
       EXISTS(SELECT 1 FROM saved_posts s WHERE s.post_id=p.id AND s.user_id=?) AS saved
     FROM posts p JOIN users u ON u.id=p.owner_id
+    LEFT JOIN world_profiles wp ON wp.world_id=p.world_id AND wp.user_id=p.owner_id
     WHERE p.owner_id=? AND (p.visibility='public' OR p.visibility='followers' OR p.owner_id=?)
     ORDER BY p.created_at DESC LIMIT 40
   `).all(userId,userId,account.id,userId) as Array<PostRecord & {ownerId:string;worldId:string|null;visibility:string}>;
@@ -688,12 +743,13 @@ router.get("/search", (req, res) => {
   const worlds = db.prepare("SELECT id,name,description FROM worlds WHERE owner_id=? AND (name LIKE ? OR description LIKE ?) LIMIT 12").all(userId, needle, needle);
   const rawPosts = db.prepare(`
     SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,p.media_url AS mediaUrl,p.image_prompt AS imagePrompt,p.media_kind AS mediaKind,
-      CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
-      CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
-      CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
+      CASE WHEN p.actor_type='character' THEN ch.username ELSE COALESCE(wp.username,u.username) END AS username,
+      CASE WHEN p.actor_type='character' THEN ch.name ELSE COALESCE(wp.display_name,u.display_name) END AS displayName,
+      CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE COALESCE(wp.avatar_url,u.avatar_url) END AS avatarUrl,
       (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likeCount,
       (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount
     FROM posts p JOIN users u ON u.id=p.owner_id
+    LEFT JOIN world_profiles wp ON wp.world_id=p.world_id AND wp.user_id=p.owner_id
     LEFT JOIN characters ch ON p.actor_type='character' AND ch.id=p.actor_id
     WHERE (p.visibility='public' OR p.owner_id=? OR (p.visibility='followers' AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=p.owner_id)))
       AND p.content LIKE ? ORDER BY p.created_at DESC LIMIT 30

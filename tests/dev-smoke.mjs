@@ -49,6 +49,10 @@ async function waitForDev() {
 
 try {
   await waitForDev();
+  const localProfileResponse = await fetch(baseUrl + "/api/auth/me");
+  if (!localProfileResponse.ok) throw new Error("InstaChat should create a local profile automatically without a login screen.");
+  const localProfile = await localProfileResponse.json();
+  if (!localProfile.user?.id || !localProfile.user?.username) throw new Error("The automatic local profile response is incomplete.");
   const moduleResponse = await fetch(baseUrl + "/src/main.tsx");
   if (!moduleResponse.ok) throw new Error("Vite could not serve the React entry module.");
   const moduleText = await moduleResponse.text();

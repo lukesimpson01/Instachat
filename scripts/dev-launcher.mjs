@@ -27,6 +27,18 @@ function run(command, args, options = {}) {
   if (result.status !== 0) throw new Error(command + " " + args.join(" ") + " failed with exit code " + result.status);
 }
 
+function packageManager(command, args) {
+  const windows = process.platform === "win32";
+  const result = spawnSync(windows ? command + ".cmd" : command, args, {
+    cwd: root,
+    stdio: "inherit",
+    shell: windows,
+    windowsHide: false
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(command + " " + args.join(" ") + " failed with exit code " + result.status);
+}
+
 function startNode(args, env) {
   const child = spawn(process.execPath, args, {
     cwd: root,
@@ -74,21 +86,59 @@ function freePort() {
   });
 }
 
-async function waitForReady(child, url, check, label, timeoutMs = 15000) {
+async function waitForReady(child, url, check, label, timeoutMs = 25000) {
   const deadline = Date.now() + timeoutMs;
   let lastError = "waiting for the service to respond";
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(label + " exited before becoming ready.");
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(1800) });
+      const response = await fetch(url, { signal: AbortSignal.timeout(2200) });
       if (await check(response)) return;
       lastError = "received HTTP " + response.status + " from " + url;
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
     }
-    await delay(250);
+    await delay(300);
   }
   throw new Error(label + " did not become ready: " + lastError);
+}
+
+async function prepareNodeDependencies() {
+  const packageJson = join(root, "package.json");
+  if (!existsSync(packageJson)) throw new Error("package.json is missing. Make sure you launched this file from the InstaChat project folder.");
+
+  const nodeMajor = Number(process.versions.node.split(".")[0]);
+  const nodeMinor = Number(process.versions.node.split(".")[1]);
+  if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 12)) {
+    throw new Error("InstaChat needs Node.js 22.12 or newer (Node.js 24 LTS is recommended). Installed version: " + process.versions.node);
+  }
+
+  const npmCheck = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["--version"], {
+    cwd: root, encoding: "utf8", shell: process.platform === "win32", windowsHide: true
+  });
+  if (npmCheck.error || npmCheck.status !== 0) {
+    throw new Error("npm could not be found. Reinstall Node.js 24 LTS, which includes npm, then try again.");
+  }
+
+  const modulesReady = existsSync(tsxCli) && existsSync(viteCli) && existsSync(join(root, "node_modules", "better-sqlite3"));
+  if (!modulesReady) {
+    log("Installing missing project dependencies...");
+    if (existsSync(join(root, "package-lock.json"))) packageManager("npm", ["ci"]);
+    else packageManager("npm", ["install"]);
+  } else {
+    const check = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["ls", "--depth=0"], {
+      cwd: root, stdio: "ignore", shell: process.platform === "win32", windowsHide: true
+    });
+    if (check.status !== 0) {
+      log("Repairing incomplete or mismatched dependencies...");
+      if (existsSync(join(root, "package-lock.json"))) packageManager("npm", ["ci"]);
+      else packageManager("npm", ["install"]);
+    }
+  }
+
+  if (!existsSync(tsxCli) || !existsSync(viteCli)) {
+    throw new Error("Project dependencies are still incomplete after installation. Delete node_modules and run the launcher again.");
+  }
 }
 
 async function prepareEnvironment() {
@@ -109,7 +159,16 @@ async function prepareEnvironment() {
     await promisify(writeFile)(envPath, contents, "utf8");
     log("Generated a local encryption key in .env. Keep this file private and backed up.");
   }
+
+  const dataDir = join(root, "data");
+  const uploadDir = join(root, "uploads");
+  await Promise.all([
+    promisify(requireMkdir)(dataDir, { recursive: true }),
+    promisify(requireMkdir)(uploadDir, { recursive: true })
+  ]);
 }
+
+import { mkdir as requireMkdir } from "node:fs";
 
 function openBrowser(url) {
   let command;
@@ -144,7 +203,7 @@ async function startApi() {
     } catch (error) {
       await stopChild(child);
       if (attempt === 15) throw error;
-      log("That API port could not be used; selecting another one.");
+      log("The selected API port was unavailable or the server failed to start; retrying on another port.");
     }
   }
   throw new Error("Could not find an available API port.");
@@ -168,23 +227,15 @@ async function startWeb(apiPort) {
     } catch (error) {
       await stopChild(child);
       if (attempt === 15) throw error;
-      log("That web port could not be used; selecting another one.");
+      log("The selected web port was unavailable or Vite failed to start; retrying on another port.");
     }
   }
   throw new Error("Could not find an available web port.");
 }
 
 async function main() {
-  const major = Number(process.versions.node.split(".")[0]);
-  if (major < 24) {
-    throw new Error("InstaChat requires Node.js 24 or newer. Install the current Node.js LTS release, then double-click this launcher again.");
-  }
-
-  log("Preparing your local development environment...");
-  if (!existsSync(tsxCli) || !existsSync(viteCli)) {
-    log("Installing project dependencies. This only happens when they are missing...");
-    run(process.platform === "win32" ? "npm.cmd" : "npm", ["install"], { shell: process.platform === "win32" });
-  }
+  log("Checking Node.js and installing or repairing project dependencies...");
+  await prepareNodeDependencies();
   await prepareEnvironment();
 
   log("Preparing the local database...");
@@ -216,6 +267,6 @@ process.on("unhandledRejection", error => {
 
 main().catch(error => {
   log("Could not start InstaChat: " + (error instanceof Error ? error.message : String(error)));
-  log("Check that Node.js 24+ is installed and that this folder contains package.json.");
+  log("Check the setup requirements above, then double-click this launcher again.");
   void shutdown(1);
 });

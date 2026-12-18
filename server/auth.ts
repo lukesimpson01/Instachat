@@ -46,21 +46,35 @@ export function createSession(userId: string, res: Response): void {
   setSessionCookie(res, token);
 }
 
+function localOwnerId(): string {
+  const existing = db.prepare("SELECT id FROM users ORDER BY created_at ASC LIMIT 1").get() as { id: string } | undefined;
+  if (existing) return existing.id;
+  const id = newId();
+  const stamp = now();
+  const username = "local_" + randomBytes(6).toString("hex");
+  db.prepare("INSERT INTO users (id,username,display_name,bio,password_hash,created_at,updated_at) VALUES(?,?,?,'',?,?,?)")
+    .run(id, username, "You", randomBytes(32).toString("hex"), stamp, stamp);
+  return id;
+}
+
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
   const token = getCookie(req, COOKIE_NAME);
-  if (!token) {
-    res.status(401).json({ error: "Sign in to continue." });
-    return;
-  }
-  const session = db.prepare("SELECT user_id, expires_at FROM sessions WHERE token_hash = ?")
-    .get(hashToken(token)) as { user_id: string; expires_at: string } | undefined;
-  if (!session || session.expires_at <= now()) {
+  if (token) {
+    const session = db.prepare("SELECT user_id, expires_at FROM sessions WHERE token_hash = ?")
+      .get(hashToken(token)) as { user_id: string; expires_at: string } | undefined;
+    if (session && session.expires_at > now()) {
+      req.userId = session.user_id;
+      next();
+      return;
+    }
     if (session) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
     clearSessionCookie(res);
-    res.status(401).json({ error: "Your session has expired. Please sign in again." });
-    return;
   }
-  req.userId = session.user_id;
+
+  // Local-first single-player mode: silently restore this installation's owner session.
+  const userId = localOwnerId();
+  createSession(userId, res);
+  req.userId = userId;
   next();
 }
 
