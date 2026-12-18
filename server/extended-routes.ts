@@ -11,6 +11,7 @@ import { getRelationships } from "./relationships.js";
 import { searchMemories } from "./memory.js";
 import { getUserProgression,awardExperience } from "./progression.js";
 import { modelRouting,saveModelRouting } from "./ai.js";
+import { ensureGodfatherForWorld,sendGodfatherIntro } from "./godfather.js";
 
 export const extendedRouter=Router();
 extendedRouter.use(requireAuth);
@@ -305,6 +306,71 @@ extendedRouter.post("/conversations/:id/share-content",(req,res)=>{
     }
   }
   res.status(201).json({messageId,referenceId:refId});
+});
+
+function createWorldSavepoint(worldId:string,userId:string) {
+  const scalar=(sql:string)=>Number((db.prepare(sql).get(worldId) as {count:number}|undefined)?.count??0);
+  const snapshot={
+    posts:scalar("SELECT COUNT(*) AS count FROM posts WHERE world_id=?"),
+    comments:scalar("SELECT COUNT(*) AS count FROM comments c JOIN posts p ON p.id=c.post_id WHERE p.world_id=?"),
+    likes:scalar("SELECT COUNT(*) AS count FROM post_likes l JOIN posts p ON p.id=l.post_id WHERE p.world_id=?")+scalar("SELECT COUNT(*) AS count FROM character_likes l JOIN posts p ON p.id=l.post_id WHERE p.world_id=?"),
+    stories:scalar("SELECT COUNT(*) AS count FROM stories WHERE world_id=?")+scalar("SELECT COUNT(*) AS count FROM character_story_items WHERE world_id=?"),
+    conversations:scalar("SELECT COUNT(*) AS count FROM conversations WHERE world_id=?"),
+    messages:scalar("SELECT COUNT(*) AS count FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.world_id=?"),
+    relationships:scalar("SELECT COUNT(*) AS count FROM character_relationships WHERE world_id=?"),
+    memories:scalar("SELECT COUNT(*) AS count FROM character_memories WHERE world_id=?"),
+    socialEvents:scalar("SELECT COUNT(*) AS count FROM social_events WHERE world_id=?"),
+    characterActions:scalar("SELECT COUNT(*) AS count FROM character_social_actions WHERE world_id=?"),
+    activities:scalar("SELECT COUNT(*) AS count FROM activities WHERE world_id=?"),
+    investigations:scalar("SELECT COUNT(*) AS count FROM fictional_investigations WHERE world_id=?"),
+    rumours:scalar("SELECT COUNT(*) AS count FROM world_rumours WHERE world_id=?")
+  };
+  const stamp=now(),id=newId();
+  db.prepare("INSERT INTO world_savepoints (id,world_id,saved_by,snapshot_json,created_at) VALUES(?,?,?,?,?)")
+    .run(id,worldId,userId,JSON.stringify(snapshot),stamp);
+  db.prepare("UPDATE worlds SET updated_at=? WHERE id=?").run(stamp,worldId);
+  db.prepare("UPDATE user_world_sessions SET last_saved_at=?,updated_at=? WHERE user_id=?").run(stamp,stamp,userId);
+  return {id,createdAt:stamp,counts:snapshot};
+}
+
+extendedRouter.get("/world-session",(req,res)=>{
+  const userId=authenticatedId(req);
+  const session=db.prepare(`SELECT s.world_id AS worldId,s.entered_at AS enteredAt,s.last_saved_at AS lastSavedAt,
+    w.name AS worldName FROM user_world_sessions s LEFT JOIN worlds w ON w.id=s.world_id WHERE s.user_id=?`)
+    .get(userId) as {worldId:string|null;enteredAt:string|null;lastSavedAt:string|null;worldName:string|null}|undefined;
+  if(session?.worldId&&!isWorldMember(session.worldId,userId)){
+    db.prepare("UPDATE user_world_sessions SET world_id=NULL,updated_at=? WHERE user_id=?").run(now(),userId);
+    return res.json({session:{worldId:null,enteredAt:null,lastSavedAt:session.lastSavedAt,worldName:null}});
+  }
+  res.json({session:session??{worldId:null,enteredAt:null,lastSavedAt:null,worldName:null}});
+});
+extendedRouter.post("/world-session/enter",(req,res)=>{
+  const userId=authenticatedId(req);
+  const parsed=z.object({worldId:z.string().min(1).max(80)}).safeParse(req.body);
+  if(!parsed.success||!isWorldMember(parsed.data.worldId,userId)) return res.status(404).json({error:"World not found."});
+  const previous=db.prepare("SELECT world_id AS worldId FROM user_world_sessions WHERE user_id=?").get(userId) as {worldId:string|null}|undefined;
+  let previousSave=null;
+  if(previous?.worldId&&previous.worldId!==parsed.data.worldId) previousSave=createWorldSavepoint(previous.worldId,userId);
+  const stamp=now();
+  db.prepare("INSERT INTO user_world_sessions (user_id,world_id,entered_at,updated_at) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET world_id=excluded.world_id,entered_at=excluded.entered_at,updated_at=excluded.updated_at")
+    .run(userId,parsed.data.worldId,stamp,stamp);
+  const godfather=ensureGodfatherForWorld(userId,parsed.data.worldId);
+  const conversationId=sendGodfatherIntro(userId,parsed.data.worldId,godfather);
+  const world=db.prepare("SELECT id,name,description,day_number AS dayNumber,current_date AS currentDate,current_time AS currentTime,paused FROM worlds WHERE id=?").get(parsed.data.worldId);
+  const characters=db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY c.name")
+    .all(parsed.data.worldId);
+  res.json({session:{worldId:parsed.data.worldId,enteredAt:stamp,lastSavedAt:null},world,characters,godfather:{id:godfather.id,username:godfather.username,conversationId},previousSave});
+});
+extendedRouter.post("/world-session/exit",(req,res)=>{
+  const userId=authenticatedId(req);
+  const session=db.prepare("SELECT world_id AS worldId FROM user_world_sessions WHERE user_id=?").get(userId) as {worldId:string|null}|undefined;
+  if(!session?.worldId)return res.json({saved:true,worldId:null,savepoint:null});
+  if(!isWorldMember(session.worldId,userId))return res.status(404).json({error:"World not found."});
+  const savepoint=createWorldSavepoint(session.worldId,userId);
+  const stamp=now();
+  db.prepare("UPDATE user_world_sessions SET world_id=NULL,last_saved_at=?,updated_at=? WHERE user_id=?").run(stamp,stamp,userId);
+  db.pragma("wal_checkpoint(FULL)");
+  res.json({saved:true,worldId:session.worldId,savepoint});
 });
 
 extendedRouter.get("/world-invites",(req,res)=>{
