@@ -411,6 +411,12 @@ router.post("/conversations", (req, res) => {
     if(!character || (character.ownerId!==userId && (!parsed.data.worldId || !isWorldMember(parsed.data.worldId,userId) || !db.prepare("SELECT 1 FROM world_characters WHERE world_id=? AND character_id=?").get(parsed.data.worldId,recipientId)))) return res.status(404).json({error:"Character not found."});
   }
   if (parsed.data.worldId && !db.prepare("SELECT id FROM worlds WHERE id=? AND owner_id=?").get(parsed.data.worldId, userId)) return res.status(404).json({ error: "World not found." });
+  const existing=db.prepare(`SELECT c.id FROM conversations c
+    JOIN conversation_members me ON me.conversation_id=c.id AND me.actor_type='user' AND me.actor_id=?
+    JOIN conversation_members recipient ON recipient.conversation_id=c.id AND recipient.actor_type=? AND recipient.actor_id=?
+    WHERE c.kind='direct' AND c.world_id IS ? LIMIT 1`)
+    .get(userId,recipientType,recipientId,parsed.data.worldId??null) as {id:string}|undefined;
+  if(existing) return res.json({id:existing.id,existing:true});
   const id = newId();
   const stamp = now();
   db.transaction(() => {
