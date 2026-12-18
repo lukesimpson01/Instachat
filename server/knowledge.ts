@@ -8,7 +8,9 @@ function candidates(text:string){
   const quoted=[...text.matchAll(/["“']([^"”']{3,72})["”']/g)].map(match=>match[1]);
   const proper=[...text.matchAll(/\b(?:[A-Z][A-Za-z0-9-]{2,}|[A-Z]{2,})(?:\s+(?:[A-Z][A-Za-z0-9-]{2,}|[A-Z]{2,})){0,2}\b/g)].map(match=>match[0]);
   const tagged=[...text.matchAll(/#([A-Za-z][A-Za-z0-9_-]{2,48})/g)].map(match=>match[1]);
-  for(const item of [...quoted,...proper,...tagged]){
+  const asked=[...text.matchAll(/(?:what is|who is|meaning of|define|explain|look up|research)\\s+([^,.?!\\n]{3,72})/gi)].map(match=>match[1].trim());
+  const longTerms=(text.match(/\\b[A-Za-z][A-Za-z0-9_-]{9,48}\\b/g)??[]).filter(item=>!STOP_WORDS.has(item.toLowerCase()));
+  for(const item of [...asked,...quoted,...proper,...tagged,...longTerms]){
     const clean=item.trim().replace(/^@/,"").slice(0,72);
     const words=clean.toLowerCase().split(/\s+/);
     if(!clean||words.every(word=>STOP_WORDS.has(word))||normalize(clean).length<3)continue;
@@ -39,7 +41,11 @@ export async function researchKnowledgeTerm(userId:string,term:string,originalQu
   catch{
     try{results=await wikiFallback(term);}catch{return null;}
   }
-  const useful=results.filter(item=>item.title&&item.url&&item.summary).slice(0,3);
+  let useful=results.filter(item=>item.title&&item.url&&item.summary).slice(0,3);
+  if(!useful.length){
+    try{useful=(await wikiFallback(term)).filter(item=>item.title&&item.url&&item.summary).slice(0,3);}
+    catch{return null;}
+  }
   if(!useful.length)return null;
   const summary=useful.map(item=>item.title+": "+item.summary).join("\n").slice(0,2200);
   const primary=useful[0];
