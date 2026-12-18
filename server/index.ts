@@ -1,7 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import helmet from "helmet";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { router } from "./routes.js";

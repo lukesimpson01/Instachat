@@ -244,6 +244,14 @@ router.post("/worlds/:id/generate", (req, res) => {
   res.status(202).json({ generation: job });
 });
 
+router.get("/generation/latest", (req, res) => {
+  const userId = authenticatedId(req);
+  const row = db.prepare("SELECT j.id,j.world_id AS worldId,w.name AS worldName FROM generation_jobs j JOIN worlds w ON w.id=j.world_id WHERE j.owner_id=? ORDER BY j.created_at DESC LIMIT 1")
+    .get(userId) as { id: string; worldId: string; worldName: string } | undefined;
+  if (!row) return res.json({ job: null, worldName: null });
+  res.json({ job: getGenerationJob(row.id), worldName: row.worldName });
+});
+
 router.get("/generation/:jobId", (req, res) => {
   const userId = authenticatedId(req);
   const job = getGenerationJob(req.params.jobId);
@@ -251,14 +259,6 @@ router.get("/generation/:jobId", (req, res) => {
   const owner = db.prepare("SELECT 1 AS yes FROM generation_jobs WHERE id=? AND owner_id=?").get(req.params.jobId, userId);
   if (!owner) return res.status(404).json({ error: "Generation job not found." });
   res.json({ job });
-});
-
-router.get("/generation/latest", (req, res) => {
-  const userId = authenticatedId(req);
-  const row = db.prepare("SELECT j.id,j.world_id AS worldId,w.name AS worldName FROM generation_jobs j JOIN worlds w ON w.id=j.world_id WHERE j.owner_id=? ORDER BY j.created_at DESC LIMIT 1")
-    .get(userId) as { id: string; worldId: string; worldName: string } | undefined;
-  if (!row) return res.json({ job: null, worldName: null });
-  res.json({ job: getGenerationJob(row.id), worldName: row.worldName });
 });
 
 router.post("/generation/:jobId/retry", (req, res) => {
