@@ -9,6 +9,7 @@ export const db = new Database(databasePath);
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
 db.pragma("busy_timeout = 5000");
+db.pragma("synchronous = FULL");
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY,username TEXT NOT NULL COLLATE NOCASE UNIQUE,display_name TEXT NOT NULL,bio TEXT NOT NULL DEFAULT '',avatar_url TEXT,password_hash TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires_at TEXT NOT NULL,created_at TEXT NOT NULL);
@@ -360,6 +361,45 @@ db.exec(`
     created_at TEXT NOT NULL,
     PRIMARY KEY(character_id,target_user_id,world_id)
   );
+  CREATE TABLE IF NOT EXISTS user_world_sessions (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    world_id TEXT REFERENCES worlds(id) ON DELETE SET NULL,
+    entered_at TEXT,
+    last_saved_at TEXT,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS world_savepoints (
+    id TEXT PRIMARY KEY,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    saved_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    snapshot_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS world_rumours (
+    id TEXT PRIMARY KEY,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    target_character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    claim TEXT NOT NULL,
+    spreader_ids_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS godfather_action_logs (
+    id TEXT PRIMARY KEY,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    request_message_id TEXT NOT NULL,
+    request_text TEXT NOT NULL,
+    action_type TEXT NOT NULL,
+    action_json TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_world_savepoints_world ON world_savepoints(world_id,created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_world_rumours_active ON world_rumours(world_id,status,created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_godfather_actions_world ON godfather_action_logs(world_id,created_at DESC);
+
   CREATE INDEX IF NOT EXISTS idx_background_jobs_due ON background_jobs(status,available_at,created_at);
   CREATE INDEX IF NOT EXISTS idx_social_deliveries_status ON social_event_deliveries(status,updated_at);
   CREATE INDEX IF NOT EXISTS idx_character_autonomy_enabled ON character_autonomy(world_id,enabled);
@@ -391,6 +431,7 @@ ensureColumn("comments", "actor_type TEXT NOT NULL DEFAULT 'user'");
 ensureColumn("comments", "actor_id TEXT");
 ensureColumn("posts", "actor_type TEXT NOT NULL DEFAULT 'user'");
 ensureColumn("posts", "actor_id TEXT");
+ensureColumn("posts", "hacked INTEGER NOT NULL DEFAULT 0");
 ensureColumn("notifications", "world_id TEXT");
 
 
