@@ -844,10 +844,10 @@ function CharactersPage({ characters, onAdd, onMessage, onAvatar }: {
   </div>;
 }
 
-function MessagesPage({ conversations, activeId, onSelect, messages, draft, setDraft, onSend, characters, onStart }: {
+function MessagesPage({ conversations, activeId, onSelect, messages, draft, setDraft, onSend, characters, onStart, onOpenShared }: {
   conversations: Conversation[]; activeId: string | null; onSelect: (id: string) => void; messages: Message[];
   draft: string; setDraft: (v: string) => void; onSend: (e: FormEvent) => void;
-  characters: Character[]; onStart: (id: string, title: string) => void;
+  characters: Character[]; onStart: (id: string, title: string) => void; onOpenShared: (type: string, id: string) => void;
 }) {
   return <div className="messages-layout">
     <aside className="conversation-sidebar"><div className="messages-title"><h1>Messages</h1><button className="icon-button"><PlusCircle size={20} /></button></div>
@@ -864,7 +864,13 @@ function MessagesPage({ conversations, activeId, onSelect, messages, draft, setD
           {messages.length === 0 && <div className="empty-messages">This conversation is ready. Send the first message.</div>}
           {messages.map(m => <div className={"message-line " + (m.senderType === "user" ? "outgoing" : "incoming")} key={m.id}>
             {m.senderType === "character" && <Avatar name={m.displayName || m.username || "Character"} src={m.avatarUrl} size="sm" />}
-            <div className="message-bubble"><p>{m.content}</p><span>{timeAgo(m.createdAt)}</span></div>
+            <div className="message-bubble"><p>{m.content}</p>
+              {m.sharedType && m.sharedId && <button className="shared-message-card" onClick={() => onOpenShared(m.sharedType!,m.sharedId!)}>
+                <span className="shared-message-icon">{m.sharedType === "post" ? <MessageSquareText size={17} /> : <UserRound size={17} />}</span>
+                <span><strong>{m.sharedType === "post" ? "View shared post" : m.sharedType === "profile" ? "View shared account" : "Open shared " + m.sharedType}</strong><small>{m.sharedType === "post" ? "Open the original post and its comments" : "Open the original shared content"}</small></span>
+                <ArrowUpRight size={16} />
+              </button>}
+              <span>{timeAgo(m.createdAt)}</span></div>
           </div>)}
         </div>
         <form className="message-composer" onSubmit={onSend}><input value={draft} onChange={e => setDraft(e.target.value)} maxLength={4000} placeholder="Message..." /><button className="primary-button" disabled={!draft.trim()}><Send size={17} /></button></form>
@@ -873,9 +879,10 @@ function MessagesPage({ conversations, activeId, onSelect, messages, draft, setD
   </div>;
 }
 
-function SearchPage({ value, setValue, onSearch, results, onMessage, onFollow }: {
+function SearchPage({ value, setValue, onSearch, results, onMessage, onFollow, onOpenPost, onOpenProfile }: {
   value: string; setValue: (v: string) => void; onSearch: (e?: FormEvent) => void;
   results: Record<string, unknown[]>; onMessage: (id: string, name: string) => void; onFollow: (id: string) => void;
+  onOpenPost: (id: string) => void; onOpenProfile: (id: string) => void;
 }) {
   return <div className="narrow-page"><span className="eyebrow">DISCOVER</span><h1>Search</h1>
     <form className="search-form" onSubmit={onSearch}><Search size={18} /><input value={value} onChange={e => setValue(e.target.value)} placeholder="Search people, characters, worlds or posts" autoFocus /><button className="primary-button">Search</button></form>
@@ -885,7 +892,8 @@ function SearchPage({ value, setValue, onSearch, results, onMessage, onFollow }:
         return <div className="search-result" key={String(row.id ?? index)}>
           <div><strong>{String(row.displayName ?? row.name ?? row.username ?? row.content ?? "Result")}</strong><span>{String(row.description ?? row.bio ?? row.username ?? "")}</span></div>
           {kind === "characters" && <button className="text-button" onClick={() => onMessage(String(row.id), String(row.name))}>Message</button>}
-          {kind === "users" && <button className="secondary-button" onClick={() => onFollow(String(row.id))}>{row.following ? "Following" : "Follow"}</button>}
+          {kind === "users" && <div className="search-result-actions"><button className="text-button" onClick={() => onOpenProfile(String(row.id))}>View profile</button><button className="secondary-button" onClick={() => onFollow(String(row.id))}>{row.following ? "Following" : "Follow"}</button></div>}
+          {kind === "posts" && <button className="secondary-button" onClick={() => onOpenPost(String(row.id))}>Open post <ArrowUpRight size={14}/></button>}
         </div>;
       })}
       {list.length === 0 && <p className="muted small">No matches yet.</p>}
