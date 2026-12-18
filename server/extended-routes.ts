@@ -575,7 +575,18 @@ extendedRouter.post("/assets/upload",async(req,res)=>{
   if(parsed.data.targetType==="user")db.prepare("UPDATE users SET avatar_url=?,updated_at=? WHERE id=?").run(url,stamp,userId);
   else if(parsed.data.targetType==="world-profile")db.prepare("UPDATE world_profiles SET avatar_url=?,updated_at=? WHERE world_id=? AND user_id=?").run(url,stamp,parsed.data.targetId,userId);
   else if(parsed.data.targetType==="character")db.prepare("UPDATE characters SET avatar_url=?,updated_at=? WHERE id=? AND owner_id=?").run(url,stamp,parsed.data.targetId,userId);
-  else db.prepare("UPDATE posts SET media_url=?,media_kind='upload',image_prompt=NULL,updated_at=? WHERE id=? AND owner_id=?").run(url,stamp,parsed.data.targetId,userId);
+  else {
+    const postInfo=db.prepare("SELECT world_id AS worldId FROM posts WHERE id=? AND owner_id=?").get(parsed.data.targetId,userId) as {worldId:string|null}|undefined;
+    db.prepare("UPDATE posts SET media_url=?,media_kind='upload',image_prompt=NULL,updated_at=? WHERE id=? AND owner_id=?").run(url,stamp,parsed.data.targetId,userId);
+    // The post event is deliberately deferred by POST /posts until its image is
+    // stored. Queue it only now so the character perception worker cannot race
+    // ahead and process the caption before the actual image is available.
+    if(postInfo?.worldId) {
+      const event=db.prepare("SELECT id FROM social_events WHERE event_type='post.created' AND entity_id=? ORDER BY created_at DESC LIMIT 1")
+        .get(parsed.data.targetId) as {id:string}|undefined;
+      if(event) enqueueJob("social_event",{eventId:event.id},"social-event:"+event.id);
+    }
+  }
   res.status(201).json({assetId,url,sizeBytes:buffer.length,assetType});
 });
 extendedRouter.delete("/assets/:id",async(req,res)=>{
