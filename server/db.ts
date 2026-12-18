@@ -518,7 +518,6 @@ ensureColumn("posts", "media_url TEXT");
 ensureColumn("posts", "image_prompt TEXT");
 ensureColumn("posts", "media_kind TEXT");
 ensureColumn("characters", "social_links_json TEXT NOT NULL DEFAULT '{}'");
-ensureColumn("world_profiles", "age INTEGER");
 ensureColumn("notifications", "world_id TEXT");
 
 
