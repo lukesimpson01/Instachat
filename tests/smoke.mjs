@@ -165,6 +165,14 @@ try {
   const worldDetail = await call("/api/worlds/" + world.worldId);
   if (!worldDetail.world?.name) throw new Error("Persisted world could not be loaded.");
 
+  const worldPost = await call("/api/posts", {
+    method: "POST", body: { content: "A durable post inside the CI world.", worldId: world.worldId }
+  });
+  await call("/api/posts/" + worldPost.id + "/like", { method: "POST", body: {} });
+  await call("/api/posts/" + worldPost.id + "/comments", {
+    method: "POST", body: { content: "A durable world comment." }
+  });
+
   const simulation = await call("/api/settings/simulation");
   if (!simulation.settings?.autonomyEnabled) throw new Error("Simulation settings did not load defaults.");
   await call("/api/settings/simulation", { method: "PATCH", body: { socialFrequency: "low", proactiveDMs: false } });
@@ -180,6 +188,33 @@ try {
   }});
   await call("/api/worlds/" + world.worldId + "/characters", { method: "POST", body: { characterId: c1.id } });
   await call("/api/worlds/" + world.worldId + "/characters", { method: "POST", body: { characterId: c2.id } });
+
+  const firstEntry = await call("/api/world-session/enter", {
+    method: "POST", body: { worldId: world.worldId }
+  });
+  if (firstEntry.world?.id !== world.worldId || firstEntry.godfather?.username !== "godfather") {
+    throw new Error("World entry did not restore the world and Godfather identity.");
+  }
+  const godfatherIntro = await call("/api/conversations/" + firstEntry.godfather.conversationId + "/messages");
+  if (!godfatherIntro.messages?.some(item => item.senderType === "character" && /Matrix/i.test(item.content))) {
+    throw new Error("Godfather's first world-entry introduction was not delivered.");
+  }
+  const activeSession = await call("/api/world-session");
+  if (activeSession.session?.worldId !== world.worldId) throw new Error("Active world session was not persisted.");
+  const firstExit = await call("/api/world-session/exit", { method: "POST", body: {} });
+  if (!firstExit.saved || firstExit.savepoint?.counts?.posts < 1 || firstExit.savepoint?.counts?.messages < 1) {
+    throw new Error("World exit did not save a checkpoint of posts and messages.");
+  }
+  const inactiveSession = await call("/api/world-session");
+  if (inactiveSession.session?.worldId) throw new Error("World exit did not clear the active session.");
+  const resumedEntry = await call("/api/world-session/enter", {
+    method: "POST", body: { worldId: world.worldId }
+  });
+  const resumedMessages = await call("/api/conversations/" + resumedEntry.godfather.conversationId + "/messages");
+  if (resumedMessages.messages?.filter(item => /Matrix/i.test(item.content)).length !== 1) {
+    throw new Error("Resuming a world duplicated the first Godfather introduction.");
+  }
+  await call("/api/world-session/exit", { method: "POST", body: {} });
 
   const characterConversation = await call("/api/conversations", {
     method: "POST", body: { characterId: c1.id, title: c1.name }
@@ -264,6 +299,16 @@ try {
     method: "POST", headers: { Cookie: friendCookie, "Content-Type": "application/json" }, body: JSON.stringify({ accept: true })
   });
   if (!accepted.ok) throw new Error("World invitation could not be accepted.");
+  const friendEntry = await fetch(baseUrl + "/api/world-session/enter", {
+    method:"POST",headers:{Cookie:friendCookie,"Content-Type":"application/json"},body:JSON.stringify({worldId:world.worldId})
+  });
+  if (!friendEntry.ok) throw new Error("A world member could not enter the shared world.");
+  const friendEntryData = await friendEntry.json();
+  if (friendEntryData.godfather?.username !== "godfather") throw new Error("Shared-world Godfather context did not resolve for a member.");
+  const friendExit = await fetch(baseUrl + "/api/world-session/exit", {
+    method:"POST",headers:{Cookie:friendCookie,"Content-Type":"application/json"},body:JSON.stringify({})
+  });
+  if (!friendExit.ok) throw new Error("A world member could not save and exit the shared world.");
   const friendWorlds = await fetch(baseUrl + "/api/worlds", { headers: { Cookie: friendCookie }});
   const friendWorldList = await friendWorlds.json();
   if (!friendWorldList.worlds?.some(item => item.id === world.worldId)) throw new Error("Accepted shared world was not visible to its member.");
@@ -279,7 +324,7 @@ try {
   const signedOut = await fetch(baseUrl + "/api/auth/me");
   if (signedOut.status !== 401) throw new Error("Logout did not invalidate the session.");
 
-  process.stdout.write("InstaChat runtime smoke test passed: frontend, auth, post/feed/detail/share references, comments, account profiles, stories, world persistence, character messaging, blocked generation and logout.\n");
+  process.stdout.write("InstaChat runtime smoke test passed: frontend, auth, posts, comments, profiles, stories, shared DMs, world entry/resume/exit savepoints, Godfather intro, shared-world membership, character messaging, generation and logout.\n");
 } catch (error) {
   process.stderr.write((error instanceof Error ? error.stack : String(error)) + "\n" + serverOutput);
   process.exitCode = 1;
