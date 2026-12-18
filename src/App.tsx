@@ -385,7 +385,7 @@ export default function App() {
       }));
     } catch (err) { notify(err instanceof Error ? err.message : "Could not update follow."); }
   }
-  async function uploadAvatar(file:File,targetType:"user"|"character",targetId?:string) {
+  async function uploadAvatar(file:File,targetType:"user"|"character"|"world-profile",targetId?:string) {
     if(!["image/jpeg","image/png","image/webp"].includes(file.type)){notify("Choose a JPEG, PNG or WebP image.");return;}
     if(file.size>700*1024){notify("Avatar images must be smaller than 700 KB.");return;}
     try{
@@ -400,6 +400,9 @@ export default function App() {
       if(targetType==="user"){
         const updated=await api<{user:User}>("/auth/me");
         setUser(updated.user);
+      } else if(targetType==="world-profile" && targetId) {
+        const updated=await api<{profile:User}>("/worlds/"+targetId+"/profile");
+        setUser(updated.profile);
       }
       await loadSocial();
       notify("Avatar uploaded.");
@@ -408,7 +411,7 @@ export default function App() {
 
   async function uploadProfileAvatar(event:ChangeEvent<HTMLInputElement>) {
     const file=event.target.files?.[0];
-    if(file) await uploadAvatar(file,"user");
+    if(file) await uploadAvatar(file,activeWorldId?"world-profile":"user",activeWorldId??undefined);
     event.target.value="";
   }
 
@@ -749,7 +752,7 @@ export default function App() {
         <label>Name<input name="displayName" required maxLength={60} defaultValue={user.display_name} /></label>
         <label>Bio<textarea name="bio" rows={3} maxLength={160} defaultValue={user.bio} /></label>
         <label>Avatar image URL<input name="avatarUrl" type="url" maxLength={1000} defaultValue={user.avatar_url || ""} placeholder="https://..." /></label>
-        {!activeWorldId && <label>Upload profile picture<input type="file" accept="image/jpeg,image/png,image/webp" onChange={uploadProfileAvatar} /></label>}
+        <label>Upload profile picture<input type="file" accept="image/jpeg,image/png,image/webp" onChange={uploadProfileAvatar} /></label>
         <p className="form-hint">JPEG, PNG or WebP · maximum 700 KB. Uploaded images are stored by the server.</p>
         <button className="primary-button full-width">Save profile</button>
       </form>
