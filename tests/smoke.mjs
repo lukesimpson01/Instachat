@@ -365,7 +365,10 @@ try {
   cookie = "";
   const restoredSession = await fetch(baseUrl + "/api/auth/me");
   const restoredSessionData = await restoredSession.json();
-  if (!restoredSession.ok || !restoredSessionData.user?.id) throw new Error("Local-first session did not restore automatically.");
+  const restoredCookie = restoredSession.headers.getSetCookie?.()[0] ?? restoredSession.headers.get("set-cookie");
+  if (!restoredSession.ok || !restoredSessionData.user?.id || !restoredCookie || restoredCookie.split(";")[0] === setCookie.split(";")[0]) {
+    throw new Error("Logout did not invalidate the previous session and restore a fresh local-first session.");
+  }
 
   process.stdout.write("InstaChat runtime smoke test passed: frontend, local-first session restore, posts, comments, world profiles and reuse, stories, shared DMs, world entry/resume/exit savepoints, Godfather intro, shared-world membership, character messaging and generation.\n");
 } catch (error) {
