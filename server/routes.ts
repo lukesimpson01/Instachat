@@ -266,6 +266,27 @@ router.post("/posts/:id/comments", (req, res) => {
   res.status(201).json({ id });
 });
 
+router.get("/stories/:id/analytics",(req,res)=>{
+  const userId=authenticatedId(req);
+  const story=db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId FROM stories WHERE id=?").get(req.params.id) as {id:string;ownerId:string;worldId:string|null}|undefined;
+  if(!story||story.ownerId!==userId)return res.status(404).json({error:"Story analytics not found."});
+  const views=db.prepare(`SELECT viewerType,id,username,displayName,avatarUrl,role,viewedAt FROM (
+    SELECT 'user' AS viewerType,u.id,u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl,'user' AS role,v.viewed_at AS viewedAt
+    FROM story_views v JOIN users u ON v.viewer_type='user' AND u.id=v.viewer_id WHERE v.story_id=?
+    UNION ALL
+    SELECT 'character' AS viewerType,ch.id,ch.username,ch.name AS displayName,ch.avatar_url AS avatarUrl,wc.role AS role,v.viewed_at AS viewedAt
+    FROM story_views v JOIN characters ch ON v.viewer_type='character' AND ch.id=v.viewer_id
+    LEFT JOIN world_characters wc ON wc.world_id=? AND wc.character_id=ch.id WHERE v.story_id=?
+  ) ORDER BY CASE role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,viewedAt DESC`)
+    .all(story.id,story.worldId,story.id);
+  const reactions=db.prepare(`SELECT r.actor_type AS actorType,r.reaction,COALESCE(u.username,ch.username) AS username,
+    COALESCE(u.display_name,ch.name) AS displayName,r.created_at AS createdAt
+    FROM story_reactions r LEFT JOIN users u ON r.actor_type='user' AND u.id=r.actor_id
+    LEFT JOIN characters ch ON r.actor_type='character' AND ch.id=r.actor_id
+    WHERE r.story_id=? ORDER BY r.created_at DESC`).all(story.id);
+  res.json({views,reactions});
+});
+
 router.get("/stories", (req, res) => {
   const userId = authenticatedId(req);
   const stories = db.prepare("SELECT s.id,s.owner_id AS ownerId,s.world_id AS worldId,s.content,s.background,s.created_at AS createdAt,s.expires_at AS expiresAt,COALESCE(wp.username,u.username) AS username,COALESCE(wp.display_name,u.display_name) AS displayName,COALESCE(wp.avatar_url,u.avatar_url) AS avatarUrl FROM stories s JOIN users u ON u.id=s.owner_id LEFT JOIN world_profiles wp ON wp.world_id=s.world_id AND wp.user_id=s.owner_id WHERE s.expires_at>? AND (s.audience='public' OR s.owner_id=? OR (s.audience='followers' AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=s.owner_id))) AND (s.world_id IS NULL OR EXISTS(SELECT 1 FROM worlds w WHERE w.id=s.world_id AND w.owner_id=?) OR EXISTS(SELECT 1 FROM world_members wm WHERE wm.world_id=s.world_id AND wm.user_id=? AND wm.status='active')) ORDER BY s.created_at DESC")
