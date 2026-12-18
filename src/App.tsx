@@ -11,8 +11,8 @@ import {
 } from "lucide-react";
 import { api, post } from "./api";
 
-type User = { id: string; username: string; display_name: string; age?: number | null; bio: string; avatar_url: string | null };
-type WorldProfile = { worldId: string; worldName: string; username: string; displayName: string; age: number | null; bio: string; avatarUrl: string | null; updatedAt: string };
+type User = { id: string; username: string; display_name: string; bio: string; avatar_url: string | null };
+type WorldProfile = { worldId: string; worldName: string; username: string; displayName: string; bio: string; avatarUrl: string | null; updatedAt: string };
 type PostItem = {
   id: string; ownerId: string; worldId: string | null; content: string; createdAt: string;
   username: string; displayName: string; avatarUrl: string | null;
@@ -513,7 +513,6 @@ export default function App() {
       const profileInput = {
         username: String(form.get("username") || ""),
         displayName: String(form.get("displayName") || ""),
-        age: activeWorldId ? Number(form.get("age")) : undefined,
         bio: String(form.get("bio") || ""),
         avatarUrl: String(form.get("avatarUrl") || "").trim() || null
       };
@@ -574,11 +573,10 @@ export default function App() {
         timePeriod: String(form.get("period") || ""),
         selectedCharacterIds: form.getAll("characterIds").map(String),
         requestedCharacterNames: String(form.get("requestedCharacterNames") || "").split(/[\n,;]+/).map(name=>name.trim()).filter(Boolean).slice(0,12),
-        playerPersona: { name: String(form.get("profileName") || user?.display_name || ""), age: Number(form.get("profileAge")) },
+        playerPersona: { name: String(form.get("profileName") || user?.display_name || "") },
         profile: {
           username: String(form.get("profileUsername") || ""),
           displayName: String(form.get("profileName") || ""),
-          age: Number(form.get("profileAge")),
           bio: String(form.get("profileBio") || ""),
           avatarUrl: String(form.get("profileAvatarUrl") || "").trim() || null
         }
@@ -699,8 +697,8 @@ export default function App() {
 
   const selectedWorldProfile = worldProfiles.find(profile => profile.worldId === selectedProfileWorldId) ?? null;
   const profileDefaults = selectedWorldProfile
-    ? { username: selectedWorldProfile.username, displayName: selectedWorldProfile.displayName, age: selectedWorldProfile.age, bio: selectedWorldProfile.bio, avatarUrl: selectedWorldProfile.avatarUrl }
-    : (activeWorldId && user ? { username: user.username, displayName: user.display_name, age: user.age ?? null, bio: user.bio, avatarUrl: user.avatar_url } : null);
+    ? { username: selectedWorldProfile.username, displayName: selectedWorldProfile.displayName, bio: selectedWorldProfile.bio, avatarUrl: selectedWorldProfile.avatarUrl }
+    : (activeWorldId && user ? { username: user.username, displayName: user.display_name, bio: user.bio, avatarUrl: user.avatar_url } : null);
 
   return <div className="root-shell"><div className="app-frame app-frame-worlds">
     <main className={"page-area page-" + page}>
@@ -771,7 +769,6 @@ export default function App() {
             </select>
           </label>}
           <div className="form-row"><label>Username<input name="profileUsername" required minLength={3} maxLength={24} pattern="[A-Za-z0-9_.]+" defaultValue={profileDefaults?.username || ""} placeholder="your_username" /></label><label>Name<input name="profileName" required maxLength={60} defaultValue={profileDefaults?.displayName || ""} placeholder="Your name" /></label></div>
-          <label>Age<input name="profileAge" type="number" required min={13} max={120} step={1} defaultValue={profileDefaults?.age ?? ""} placeholder="Your age" /></label>
           <label>Bio (optional)<textarea name="profileBio" rows={2} maxLength={160} defaultValue={profileDefaults?.bio || ""} placeholder="A little about you in this world..." /></label>
           <label>Profile image URL (optional)<input name="profileAvatarUrl" type="url" maxLength={1000} defaultValue={profileDefaults?.avatarUrl || ""} placeholder="https://..." /></label>
           <label>Upload profile picture (optional)<input name="profileAvatarFile" type="file" accept="image/jpeg,image/png,image/webp" /></label>
