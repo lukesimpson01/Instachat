@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Camera, House, Search, Compass, Globe2, MessagesSquare, Bell, Plus,
   UserRound, Menu, Heart, MessageCircle, Repeat2, Send, Bookmark,
-  X, ArrowLeft, ArrowRight, Sparkles,
+  X, ArrowLeft, ArrowRight, Sparkles, ImagePlus, Image, Eye, BarChart3,
   Clock3, Pause, Play, RefreshCw, Check, Circle, Settings as SettingsIcon,
   Users, MessageSquareText, ShieldCheck, KeyRound, LogOut, PlusCircle,
   LoaderCircle, ArrowUpRight, SlidersHorizontal, CheckCircle2, AlertCircle
@@ -990,7 +990,7 @@ function HomePage(props: {
               <span>{props.composer.length}/400</span>
               <span className="composer-destination">{props.activeWorld ? <><Globe2 size={13}/>{props.activeWorld.name}</> : "Personal feed"}</span>
             </div>
-            <button className="primary-button post-button" disabled={!props.composer.trim()}>Post</button>
+            <button className="primary-button post-button" disabled={!props.composer.trim()&&!props.composerImageFile&&!props.composerImagePrompt.trim()}>Post</button>
           </div>
           <ComposerMediaControls mode={props.composerImageMode} setMode={props.setComposerImageMode}
             file={props.composerImageFile} setFile={props.setComposerImageFile}
