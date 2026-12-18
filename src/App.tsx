@@ -978,37 +978,116 @@ function CharactersPage({ characters, onAdd, onMessage, onAvatar }: {
   </div>;
 }
 
-function MessagesPage({ conversations, activeId, onSelect, messages, draft, setDraft, onSend, characters, onStart, onOpenShared }: {
+function MessagesPage({ conversations, activeId, onSelect, messages, draft, setDraft, onSend, onShareAccount, characters, onStart, onOpenShared }: {
   conversations: Conversation[]; activeId: string | null; onSelect: (id: string) => void; messages: Message[];
   draft: string; setDraft: (v: string) => void; onSend: (e: FormEvent) => void;
+  onShareAccount:(type:"profile"|"character",id:string,note:string)=>Promise<void>;
   characters: Character[]; onStart: (id: string, title: string) => void; onOpenShared: (type: string, id: string) => void;
 }) {
+  const [mentionResults,setMentionResults]=useState<Array<{id:string;type:"profile"|"character";name:string;username:string;avatarUrl:string|null;subtitle:string}>>([]);
+  const [mentionQuery,setMentionQuery]=useState<string|null>(null);
+  const [selectedMention,setSelectedMention]=useState<{id:string;type:"profile"|"character";username:string;name:string}|null>(null);
+  const [searching,setSearching]=useState(false);
+  const composerRef=useRef<HTMLInputElement|null>(null);
+  useEffect(()=>{
+    const match=draft.match(/(?:^|\s)@([a-zA-Z0-9_.]{0,30})$/);
+    if(!match||selectedMention){setMentionQuery(null);setMentionResults([]);return;}
+    const query=match[1]??"";
+    setMentionQuery(query);
+    if(query.length<1){setMentionResults(characters.slice(0,6).map(ch=>({id:ch.id,type:"character" as const,name:ch.name,username:ch.username,avatarUrl:ch.avatarUrl,subtitle:"Character"})));return;}
+    let alive=true;
+    const timeout=window.setTimeout(()=>{
+      setSearching(true);
+      void api<{users:Array<Record<string,unknown>>;characters:Array<Record<string,unknown>>}>("/search?q="+encodeURIComponent(query))
+        .then(result=>{
+          if(!alive)return;
+          const values=[
+            ...result.users.map(item=>({id:String(item.id),type:"profile" as const,name:String(item.displayName||item.username),username:String(item.username),avatarUrl:item.avatarUrl?String(item.avatarUrl):null,subtitle:"Account"})),
+            ...result.characters.map(item=>({id:String(item.id),type:"character" as const,name:String(item.name||item.username),username:String(item.username),avatarUrl:item.avatarUrl?String(item.avatarUrl):null,subtitle:"Character"}))
+          ];
+          setMentionResults(values.slice(0,8));
+        }).catch(()=>{if(alive)setMentionResults([]);})
+        .finally(()=>{if(alive)setSearching(false);});
+    },170);
+    return()=>{alive=false;window.clearTimeout(timeout);};
+  },[draft,selectedMention,characters]);
+  function chooseMention(item:{id:string;type:"profile"|"character";name:string;username:string}) {
+    const next=draft.replace(/(?:^|\s)@([a-zA-Z0-9_.]{0,30})$/,(match)=>match.slice(0,match.lastIndexOf("@"))+"@"+item.username+" ");
+    setDraft(next);
+    setSelectedMention(item);
+    setMentionQuery(null);setMentionResults([]);
+    window.setTimeout(()=>composerRef.current?.focus(),0);
+  }
+  async function submit(event:FormEvent) {
+    event.preventDefault();
+    if(!draft.trim())return;
+    if(selectedMention){
+      try{
+        await onShareAccount(selectedMention.type,selectedMention.id,draft.trim());
+        setDraft("");setSelectedMention(null);
+      }catch(error){/* The parent notification surface owns request errors. */}
+      return;
+    }
+    onSend(event);
+  }
+  const active=conversations.find(c=>c.id===activeId);
   return <div className="messages-layout">
-    <aside className="conversation-sidebar"><div className="messages-title"><h1>Messages</h1><button className="icon-button"><PlusCircle size={20} /></button></div>
-      <div className="conversation-search"><Search size={16} /><span>Search messages</span></div>
-      {conversations.map(c => <button className={"conversation-row" + (activeId === c.id ? " active" : "")} key={c.id} onClick={() => onSelect(c.id)}>
-        <Avatar name={c.title || c.lastMessage || "Conversation"} /><span className="conversation-copy"><strong>{c.title || "Conversation"}</strong><small>{c.lastMessage || "No messages yet"}</small></span>
+    <aside className="conversation-sidebar">
+      <div className="messages-title"><h1>Messages</h1><button className="icon-button" title="New message" onClick={()=>{const first=characters[0];if(first)onStart(first.id,first.name);}}><PlusCircle size={20}/></button></div>
+      <div className="conversation-search"><Search size={16}/><span>Search messages</span></div>
+      {conversations.map(conversation=><button className={"conversation-row"+(activeId===conversation.id?" active":"")} key={conversation.id} onClick={()=>onSelect(conversation.id)}>
+        <Avatar name={conversation.title||conversation.lastMessage||"Conversation"}/>
+        <span className="conversation-copy"><strong>{conversation.title||"Conversation"}</strong><small>{conversation.lastMessage||"No messages yet"}</small></span>
+        <span className="conversation-time">{conversation.lastMessageAt?timeAgo(conversation.lastMessageAt):""}</span>
       </button>)}
-      {characters.length > 0 && <div className="start-message"><span className="eyebrow">START A CHAT</span>{characters.slice(0, 5).map(c => <button key={c.id} onClick={() => onStart(c.id, c.name)}><Avatar name={c.name} src={c.avatarUrl} size="sm" /><span>{c.name}</span><Plus size={15} /></button>)}</div>}
+      {characters.length>0&&<div className="start-message"><span className="eyebrow">START A CHAT</span>{characters.slice(0,7).map(character=><button key={character.id} onClick={()=>onStart(character.id,character.name)}><Avatar name={character.name} src={character.avatarUrl} size="sm"/><span>{character.name}</span><Plus size={15}/></button>)}</div>}
     </aside>
     <section className="conversation-view">
-      {activeId ? <>
-        <div className="conversation-header"><Avatar name={conversations.find(c => c.id === activeId)?.title || "Conversation"} /><div><strong>{conversations.find(c => c.id === activeId)?.title || "Conversation"}</strong><span>Direct conversation</span></div></div>
+      {activeId?<>
+        <header className="conversation-header">
+          <Avatar name={active?.title||"Conversation"}/>
+          <div><strong>{active?.title||"Conversation"}</strong><span>{active?.kind==="group"?"Group conversation":"Direct conversation"}</span></div>
+          <div className="conversation-header-actions"><button className="icon-button" title="Conversation details"><UserRound size={19}/></button></div>
+        </header>
         <div className="message-history">
-          {messages.length === 0 && <div className="empty-messages">This conversation is ready. Send the first message.</div>}
-          {messages.map(m => <div className={"message-line " + (m.senderType === "user" ? "outgoing" : "incoming")} key={m.id}>
-            {m.senderType === "character" && <Avatar name={m.displayName || m.username || "Character"} src={m.avatarUrl} size="sm" />}
-            <div className="message-bubble"><p>{m.content}</p>
-              {m.sharedType && m.sharedId && <button className="shared-message-card" onClick={() => onOpenShared(m.sharedType!,m.sharedId!)}>
-                <span className="shared-message-icon">{m.sharedType === "post" ? <MessageSquareText size={17} /> : <UserRound size={17} />}</span>
-                <span><strong>{m.sharedType === "post" ? "View shared post" : m.sharedType === "profile" ? "View shared account" : m.sharedType === "character" ? "Open character chat" : "Open shared " + m.sharedType}</strong><small>{m.sharedType === "post" ? "Open the original post and its comments" : m.sharedType === "character" ? "Message this character" : "Open the original shared content"}</small></span>
-                <ArrowUpRight size={16} />
+          {messages.length===0&&<div className="empty-messages"><MessagesSquare size={32}/><strong>Start a conversation</strong><span>Send a message or share an account with @.</span></div>}
+          {messages.map(message=><div className={"message-line "+(message.senderType==="user"?"outgoing":"incoming")} key={message.id}>
+            {message.senderType!=="user"&&<Avatar name={message.displayName||message.username||"Character"} src={message.avatarUrl} size="sm"/>}
+            <div className="message-bubble">
+              {message.sharedType==="profile"&&<button className="shared-message-card" onClick={()=>onOpenShared("profile",message.sharedId!)}>
+                <span className="shared-message-icon"><UserRound size={17}/></span>
+                <span><strong>Shared account</strong><small>Open the original profile</small></span><ArrowUpRight size={16}/>
               </button>}
-              <span>{timeAgo(m.createdAt)}</span></div>
+              {message.sharedType==="character"&&<button className="shared-message-card" onClick={()=>onOpenShared("character",message.sharedId!)}>
+                <span className="shared-message-icon"><Users size={17}/></span>
+                <span><strong>Shared character</strong><small>Open character conversation</small></span><ArrowUpRight size={16}/>
+              </button>}
+              {message.sharedType==="post"&&<button className="shared-message-card" onClick={()=>onOpenShared("post",message.sharedId!)}>
+                <span className="shared-message-icon"><MessageSquareText size={17}/></span>
+                <span><strong>Shared post</strong><small>Open the original post and comments</small></span><ArrowUpRight size={16}/>
+              </button>}
+              {message.content&&<p>{message.content}</p>}
+              <span>{timeAgo(message.createdAt)}</span>
+            </div>
           </div>)}
         </div>
-        <form className="message-composer" onSubmit={onSend}><input value={draft} onChange={e => setDraft(e.target.value)} maxLength={4000} placeholder="Message..." /><button className="primary-button" disabled={!draft.trim()}><Send size={17} /></button></form>
-      </> : <div className="message-placeholder"><MessagesSquare size={32} /><h3>Your messages</h3><p>Choose a conversation or start one with a character from your library.</p></div>}
+        <form className="message-composer-wrap" onSubmit={submit}>
+          {selectedMention&&<div className="mention-attachment"><Avatar name={selectedMention.name} size="sm"/><span>Sharing <strong>@{selectedMention.username}</strong></span><button type="button" onClick={()=>setSelectedMention(null)} aria-label="Remove account"><X size={14}/></button></div>}
+          {mentionQuery!==null&&<div className="mention-suggestions">
+            <div className="mention-suggestions-title">{mentionQuery?"Matching accounts":"Suggested characters"}</div>
+            {mentionResults.map(item=><button type="button" key={item.type+":"+item.id} onClick={()=>chooseMention(item)}>
+              <Avatar name={item.name} src={item.avatarUrl} size="sm"/><span><strong>{item.name}</strong><small>@{item.username} · {item.subtitle}</small></span><ArrowUpRight size={14}/>
+            </button>)}
+            {searching&&<p>Searching accounts…</p>}
+            {!searching&&!mentionResults.length&&<p>No matching accounts or characters.</p>}
+          </div>}
+          <div className="message-composer">
+            <button type="button" className="composer-mention-button" title="Mention an account" onClick={()=>{setDraft(draft+(draft.endsWith(" ")||!draft?"":" ")+"@");composerRef.current?.focus();}}>@</button>
+            <input ref={composerRef} value={draft} onChange={event=>{setDraft(event.target.value);if(selectedMention&&!event.target.value.includes("@"+selectedMention.username))setSelectedMention(null);}} maxLength={4000} placeholder="Message… Use @ to share an account"/>
+            <button className="primary-button" disabled={!draft.trim()}><Send size={17}/></button>
+          </div>
+        </form>
+      </>:<div className="message-placeholder"><MessagesSquare size={34}/><h3>Your messages</h3><p>Choose a conversation or start a new one with a character.</p><div className="message-placeholder-tip">Tip: type <strong>@</strong> in any message to share an account.</div></div>}
     </section>
   </div>;
 }
