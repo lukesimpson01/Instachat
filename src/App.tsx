@@ -280,9 +280,10 @@ export default function App() {
         const payload = JSON.parse(event.data) as { job?: GenerationJob };
         if (payload.job) {
           setJob(payload.job);
-          if (payload.job.status === "completed") {
+          if (payload.job.status === "completed" && job.status !== "completed") {
             void loadSocial();
             notify("Your world is ready.");
+            void enterWorld({id:payload.job.worldId,name:jobWorld?.name||"Your world"});
           }
         }
       } catch { /* Ignore malformed transient events; the snapshot endpoint remains authoritative. */ }
@@ -292,7 +293,7 @@ export default function App() {
         .then(result => setJob(result.job)).catch(() => undefined);
     };
     return () => source.close();
-  }, [job?.id, loadSocial, notify]);
+  }, [job?.id, job?.status, jobWorld?.name, loadSocial, notify]);
 
   useEffect(() => {
     if (!activeConversation) return;
@@ -507,7 +508,7 @@ export default function App() {
       });
       setJob(result.generation);
       setJobWorld({ name: String(form.get("name") || "") });
-      setShowCreateWorld(false); setPage("worlds"); notify("World saved. Generation has started.");
+      setShowCreateWorld(false); setPage("home"); setActiveWorldId(null); notify("World saved. Generation has started.");
       void loadSocial();
     } catch (err) { notify(err instanceof Error ? err.message : "Could not create world."); }
   }
