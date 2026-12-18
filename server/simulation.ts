@@ -3,10 +3,12 @@ import { generateWithAI } from "./ai.js";
 import { enqueueJob } from "./queue.js";
 import { storeMemory,searchMemories,buildMemoryContext } from "./memory.js";
 import { awardExperience } from "./progression.js";
+import { runRandomWorldEvent } from "./random-events.js";
+import { readCharacterSoul } from "./souls.js";
 
 type WorldCharacter={
   id:string;name:string;username:string;bio:string;personality:string;
-  sociability:number;initiative:number;postingFrequency:number;messagingFrequency:number;
+  sociability:number;initiative:number;postingFrequency:number;messagingFrequency:number;moderation?:string;role?:string;
   preferredTopics:string;lastPostAt:string|null;lastProactiveAt:string|null;enabled:number;
 };
 
@@ -37,6 +39,7 @@ async function createAutonomousPost(input:{
   const memories=searchMemories({
     characterId:input.character.id,worldId:input.worldId,query:"recent interests plans shared experiences",limit:5
   });
+  const soul=readCharacterSoul(input.worldId,input.character.id);
   const response=await generateWithAI(input.ownerId,"post",[
     {role:"system",content:[
       "Write one short, natural social feed post for a fictional character in InstaChat.",
@@ -49,7 +52,8 @@ async function createAutonomousPost(input:{
       "Personality: "+(personality.description??"")+"; traits: "+(personality.traits??[]).join(", "),
       "Interests: "+topics.join(", "),
       "World: "+input.worldName+" — "+input.worldDescription.slice(0,500),
-      "Relevant world memories: "+buildMemoryContext(memories)
+      "Relevant world memories: "+buildMemoryContext(memories),
+      "Persistent character soul.md: "+soul.slice(0,3000)
     ].join("\\n")},
     {role:"user",content:"Write a post this character would genuinely choose to publish today."}
   ]);
@@ -129,8 +133,8 @@ async function createProactiveDM(input:{ownerId:string;worldId:string;character:
 }
 
 export async function runAutonomousWorldTick(worldId:string) {
-  const world=db.prepare("SELECT id,owner_id AS ownerId,name,description FROM worlds WHERE id=? AND paused=0").get(worldId) as {
-    id:string;ownerId:string;name:string;description:string;
+  const world=db.prepare('SELECT id,owner_id AS ownerId,name,description,"current_date" AS currentDate,"current_time" AS currentTime FROM worlds WHERE id=? AND paused=0').get(worldId) as {
+    id:string;ownerId:string;name:string;description:string;currentDate:string;currentTime:string;
   }|undefined;
   if(!world) return {posts:0,messages:0};
   const row=db.prepare("SELECT settings_json AS settings FROM world_settings WHERE world_id=?").get(worldId) as {settings:string}|undefined;
@@ -148,16 +152,18 @@ export async function runAutonomousWorldTick(worldId:string) {
     COALESCE(a.sociability,50) AS sociability,COALESCE(a.initiative,45) AS initiative,
     COALESCE(a.posting_frequency,25) AS postingFrequency,COALESCE(a.messaging_frequency,30) AS messagingFrequency,
     a.preferred_topics_json AS preferredTopics,a.last_post_at AS lastPostAt,a.last_proactive_at AS lastProactiveAt,
-    COALESCE(a.enabled,1) AS enabled,a.quiet_start AS quietStart,a.quiet_end AS quietEnd
+    COALESCE(a.enabled,1) AS enabled,a.quiet_start AS quietStart,a.quiet_end AS quietEnd,
+    COALESCE(m.status,'active') AS moderation,wc.role
     FROM world_characters wc JOIN characters c ON c.id=wc.character_id
-    LEFT JOIN character_autonomy a ON a.world_id=wc.world_id AND a.character_id=c.id
-    WHERE wc.world_id=? ORDER BY COALESCE(a.initiative,45) DESC LIMIT 20`)
-    .all(worldId) as Array<WorldCharacter&{quietStart:string|null;quietEnd:string|null}>;
+    LEFT JOIN character_autonomy a ON a.world_id=wc.world_id AND a.character_id=wc.character_id
+    LEFT JOIN character_moderation m ON m.world_id=wc.world_id AND m.character_id=wc.character_id
+    WHERE wc.world_id=? ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,COALESCE(a.initiative,45) DESC LIMIT 40`)
+    .all(worldId) as Array<WorldCharacter&{quietStart:string|null;quietEnd:string|null;moderation:string;role:string}>;
   const globalFrequency=String(settings.socialFrequency??userSettings.socialFrequency??"balanced");
   let posts=0,messages=0;
   for(const rowCharacter of characters) {
     if(actionCount>=maxActions) break;
-    if(!rowCharacter.enabled||isWithinQuietHours(rowCharacter.quietStart,rowCharacter.quietEnd)) continue;
+    if(!rowCharacter.enabled||rowCharacter.moderation==="muted"||isWithinQuietHours(rowCharacter.quietStart,rowCharacter.quietEnd)) continue;
     const character:WorldCharacter={
       id:rowCharacter.id,name:rowCharacter.name,username:rowCharacter.username,bio:rowCharacter.bio,
       personality:rowCharacter.personality,sociability:rowCharacter.sociability,initiative:rowCharacter.initiative,
@@ -175,5 +181,7 @@ export async function runAutonomousWorldTick(worldId:string) {
     }
     if(posts>=2||messages>=1) break;
   }
+  try{await runRandomWorldEvent({id:world.id,ownerId:world.ownerId,name:world.name,description:world.description,currentDate:world.currentDate,currentTime:world.currentTime});}
+  catch(error){console.warn("[instachat] random world event skipped:",error instanceof Error?error.message:String(error));}
   return {posts,messages};
 }
