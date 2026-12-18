@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { db, newId, now } from "./db.js";
 import { generateWithAI, ProviderError } from "./ai.js";
+import { researchText } from "./knowledge.js";
 import { calculateGenerationProgress, type GenerationTask } from "./logic.js";
 
 const activeJobs = new Set<string>();
@@ -107,8 +108,17 @@ async function runGeneration(jobId: string) {
       output = WorldOutputSchema.parse(JSON.parse(saved.output_json));
     } else {
       const scenario = JSON.parse(base.scenario) as Record<string, unknown>;
+      const selectedIds = Array.isArray(scenario.selectedCharacterIds) ? scenario.selectedCharacterIds.filter((id): id is string => typeof id === "string").slice(0,40) : [];
+      const requestedNames = Array.isArray(scenario.requestedCharacterNames) ? scenario.requestedCharacterNames.filter((name): name is string => typeof name === "string").slice(0,12) : [];
+      const selectedRows = selectedIds.length ? db.prepare("SELECT id,name,username,bio,personality_json AS personality FROM characters WHERE owner_id=? AND id IN ("+selectedIds.map(()=>"?").join(",")+")").all(base.ownerId,...selectedIds) as Array<{id:string;name:string;username:string;bio:string;personality:string}> : [];
+      const joinSelected = db.prepare("INSERT OR IGNORE INTO world_characters (world_id,character_id,role,local_context_json,joined_at) VALUES(?,?,'main','{}',?)");
+      for (const character of selectedRows) joinSelected.run(base.worldId,character.id,now());
+      const researched = requestedNames.length ? await researchText(base.ownerId,requestedNames.join("\\n"),requestedNames) : [];
       const prompt = [
         "Create a grounded, internally consistent fictional social world from the user scenario below.",
+        "Existing selected characters (include them in the world but do not recreate them): " + JSON.stringify(selectedRows.map(({name,username,bio})=>({name,username,bio}))),
+        "User-requested character names to research and generate where relevant: " + JSON.stringify(requestedNames),
+        "Public research for requested names: " + JSON.stringify(researched).slice(0,4500),
         "Return only valid JSON matching this schema: {description:string,locations:string[],characters:[{name,username,bio,personality,traits:string[]}],relationships:[{from,to,label,friendship:0-100,trust:0-100}]}",
         "Create 4 to 7 distinct original characters with non-overlapping names and usernames. Make personalities actionable and socially differentiated.",
         "Make locations and relationships consistent with the scenario. Do not invent real people. Keep bios concise and personalities detailed.",
@@ -126,18 +136,18 @@ async function runGeneration(jobId: string) {
 
     updateJob(jobId, { stage: "world_structure" }, "world_structure", "completed");
     updateJob(jobId, { stage: "character_generation" }, "character_generation", "running");
-    const existing = db.prepare("SELECT COUNT(*) AS count FROM world_characters WHERE world_id=?").get(base.worldId) as { count: number };
-    if (existing.count === 0) {
-      const createCharacter = db.prepare("INSERT INTO characters (id,owner_id,name,username,bio,avatar_url,kind,personality_json,created_at,updated_at) VALUES(?,?,?,?,?,NULL,'original',?,?,?)");
-      const joinWorld = db.prepare("INSERT OR IGNORE INTO world_characters (world_id,character_id,role,local_context_json,joined_at) VALUES(?,?,'main','{}',?)");
-      db.transaction(() => {
-        for (const character of output.characters) {
-          const characterId = newId();
-          createCharacter.run(characterId, base.ownerId, character.name, character.username, character.bio, JSON.stringify({ description: character.personality, traits: character.traits }), now(), now());
-          joinWorld.run(base.worldId, characterId, now());
-        }
-      })();
-    }
+    const existingNames = new Set((db.prepare("SELECT c.name FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=?").all(base.worldId) as Array<{name:string}>).map(row=>row.name.toLowerCase()));
+    const createCharacter = db.prepare("INSERT INTO characters (id,owner_id,name,username,bio,avatar_url,kind,personality_json,created_at,updated_at) VALUES(?,?,?,?,?,NULL,'original',?,?,?)");
+    const joinWorld = db.prepare("INSERT OR IGNORE INTO world_characters (world_id,character_id,role,local_context_json,joined_at) VALUES(?,?,'main','{}',?)");
+    db.transaction(() => {
+      for (const character of output.characters) {
+        if (existingNames.has(character.name.toLowerCase())) continue;
+        const characterId = newId();
+        createCharacter.run(characterId, base.ownerId, character.name, character.username, character.bio, JSON.stringify({ description: character.personality, traits: character.traits }), now(), now());
+        joinWorld.run(base.worldId, characterId, now());
+        existingNames.add(character.name.toLowerCase());
+      }
+    })();
     updateJob(jobId, { stage: "character_generation" }, "character_generation", "completed");
     updateJob(jobId, { stage: "relationship_generation" }, "relationship_generation", "running");
     const rows = db.prepare("SELECT c.id,c.name FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? AND c.owner_id=?")
