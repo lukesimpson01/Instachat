@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword } from "./security.js";
 import { createGenerationJob, getGenerationJob, retryGenerationJob, streamEvents } from "./generation.js";
 import { deleteProvider, listProviders, providerCatalog, saveProvider, testProvider, usageSummary, type ProviderInput } from "./ai.js";
 import { boundedText } from "./logic.js";
+import { enqueueCharacterReply } from "./messaging.js";
 
 export const router = Router();
 
@@ -72,7 +73,21 @@ router.get("/auth/me", (req, res) => res.json({ user: userFromRequest(authentica
 router.get("/feed", (req, res) => {
   const userId = authenticatedId(req);
   const limit = Math.min(60, Math.max(1, Number(req.query.limit) || 40));
-  const rows = db.prepare(\`
+  const tab = boundedText(req.query.tab, 24);
+  const worldId = boundedText(req.query.worldId, 80);
+  let filter = "(p.visibility='public' OR p.owner_id=? OR (p.visibility='followers' AND EXISTS(SELECT 1 FROM follows vf WHERE vf.follower_id=? AND vf.following_id=p.owner_id)))";
+  const params: Array<string | number> = [userId, userId];
+  let order = "p.created_at DESC";
+  if (tab === "Following") {
+    filter += " AND (p.owner_id=? OR EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=p.owner_id))";
+    params.push(userId, userId);
+  } else if (tab === "World") {
+    filter += worldId ? " AND p.world_id=?" : " AND p.world_id IS NOT NULL";
+    if (worldId) params.push(worldId);
+  } else if (tab === "Trending") {
+    order = "likeCount DESC, p.created_at DESC";
+  }
+  const rows = db.prepare(`
     SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,
       u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl,
       (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id) AS likeCount,
@@ -80,8 +95,8 @@ router.get("/feed", (req, res) => {
       EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id=p.id AND l.user_id=?) AS liked,
       EXISTS(SELECT 1 FROM saved_posts s WHERE s.post_id=p.id AND s.user_id=?) AS saved
     FROM posts p JOIN users u ON u.id=p.owner_id
-    WHERE p.visibility='public' OR p.owner_id=?
-    ORDER BY p.created_at DESC LIMIT ?\`).all(userId, userId, userId, limit);
+    WHERE ${filter}
+    ORDER BY ${order} LIMIT ?`).all(userId, userId, ...params, limit);
   res.json({ posts: rows });
 });
 
@@ -238,6 +253,14 @@ router.get("/generation/:jobId", (req, res) => {
   res.json({ job });
 });
 
+router.get("/generation/latest", (req, res) => {
+  const userId = authenticatedId(req);
+  const row = db.prepare("SELECT j.id,j.world_id AS worldId,w.name AS worldName FROM generation_jobs j JOIN worlds w ON w.id=j.world_id WHERE j.owner_id=? ORDER BY j.created_at DESC LIMIT 1")
+    .get(userId) as { id: string; worldId: string; worldName: string } | undefined;
+  if (!row) return res.json({ job: null, worldName: null });
+  res.json({ job: getGenerationJob(row.id), worldName: row.worldName });
+});
+
 router.post("/generation/:jobId/retry", (req, res) => {
   const job = retryGenerationJob(req.params.jobId, authenticatedId(req));
   if (!job) return res.status(409).json({ error: "This job cannot be retried in its current state." });
@@ -319,6 +342,7 @@ router.post("/conversations", (req, res) => {
   if (recipientId === userId) return res.status(400).json({ error: "You cannot start a conversation with yourself." });
   if (recipientType === "user" && !db.prepare("SELECT id FROM users WHERE id=?").get(recipientId)) return res.status(404).json({ error: "Account not found." });
   if (recipientType === "character" && !db.prepare("SELECT id FROM characters WHERE id=? AND owner_id=?").get(recipientId, userId)) return res.status(404).json({ error: "Character not found." });
+  if (parsed.data.worldId && !db.prepare("SELECT id FROM worlds WHERE id=? AND owner_id=?").get(parsed.data.worldId, userId)) return res.status(404).json({ error: "World not found." });
   const id = newId();
   const stamp = now();
   db.transaction(() => {
@@ -352,6 +376,7 @@ router.post("/conversations/:id/messages", (req, res) => {
   db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(stamp, req.params.id);
   const world = db.prepare("SELECT world_id FROM conversations WHERE id=?").get(req.params.id) as { world_id: string | null };
   recordEvent({ worldId: world.world_id, actorType: "user", actorId: userId, type: "dm.sent", entityId: id, visibility: "private" });
+  enqueueCharacterReply(req.params.id, userId);
   res.status(201).json({ id, createdAt: stamp });
 });
 
@@ -361,12 +386,57 @@ router.get("/notifications", (req, res) => {
   res.json({ notifications });
 });
 
+router.patch("/profile", (req, res) => {
+  const userId = authenticatedId(req);
+  const parsed = z.object({
+    displayName: z.string().trim().min(1).max(60),
+    bio: z.string().max(160),
+    avatarUrl: z.string().url().max(1000).optional().nullable()
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Check the display name, bio and avatar URL." });
+  db.prepare("UPDATE users SET display_name=?,bio=?,avatar_url=?,updated_at=? WHERE id=?")
+    .run(parsed.data.displayName, parsed.data.bio, parsed.data.avatarUrl ?? null, now(), userId);
+  res.json({ user: userFromRequest(userId) });
+});
+
+router.post("/users/:id/follow", (req, res) => {
+  const userId = authenticatedId(req);
+  if (req.params.id === userId) return res.status(400).json({ error: "You cannot follow your own account." });
+  const target = db.prepare("SELECT id FROM users WHERE id=?").get(req.params.id);
+  if (!target) return res.status(404).json({ error: "Account not found." });
+  const existing = db.prepare("SELECT 1 AS yes FROM follows WHERE follower_id=? AND following_id=?").get(userId, req.params.id);
+  if (existing) db.prepare("DELETE FROM follows WHERE follower_id=? AND following_id=?").run(userId, req.params.id);
+  else db.prepare("INSERT INTO follows (follower_id,following_id,created_at) VALUES(?,?,?)").run(userId, req.params.id, now());
+  res.json({ following: !existing });
+});
+
+router.post("/posts/:id/repost", (req, res) => {
+  const userId = authenticatedId(req);
+  const original = db.prepare("SELECT id,world_id,content FROM posts WHERE id=? AND (visibility='public' OR owner_id=?)")
+    .get(req.params.id, userId) as { id: string; world_id: string | null; content: string } | undefined;
+  if (!original) return res.status(404).json({ error: "Post not found." });
+  const id = newId();
+  const stamp = now();
+  db.prepare("INSERT INTO posts (id,owner_id,world_id,content,visibility,created_at,updated_at) VALUES(?,?,?,?,'public',?,?)")
+    .run(id, userId, original.world_id, original.content, stamp, stamp);
+  recordEvent({ worldId: original.world_id, actorType: "user", actorId: userId, type: "post.reposted", entityId: original.id, metadata: { repostId: id } });
+  res.status(201).json({ id });
+});
+
+router.post("/posts/:id/share", (req, res) => {
+  const userId = authenticatedId(req);
+  const original = db.prepare("SELECT id,world_id FROM posts WHERE id=? AND (visibility='public' OR owner_id=?)").get(req.params.id, userId) as { id: string; world_id: string | null } | undefined;
+  if (!original) return res.status(404).json({ error: "Post not found." });
+  recordEvent({ worldId: original.world_id, actorType: "user", actorId: userId, type: "post.shared", entityId: original.id });
+  res.json({ url: "/?post=" + original.id });
+});
+
 router.get("/search", (req, res) => {
   const userId = authenticatedId(req);
   const query = boundedText(req.query.q, 80);
   if (query.length < 2) return res.json({ users: [], characters: [], worlds: [], posts: [] });
   const needle = "%" + query.replace(/[%_]/g, "") + "%";
-  const users = db.prepare("SELECT id,username,display_name AS displayName,avatar_url AS avatarUrl FROM users WHERE username LIKE ? OR display_name LIKE ? LIMIT 12").all(needle, needle);
+  const users = db.prepare("SELECT u.id,u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl,EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=u.id) AS following FROM users u WHERE (u.username LIKE ? OR u.display_name LIKE ?) AND u.id<>? LIMIT 12").all(userId, needle, needle, userId);
   const characters = db.prepare("SELECT id,name,username,bio,avatar_url AS avatarUrl FROM characters WHERE owner_id=? AND (name LIKE ? OR username LIKE ?) LIMIT 12").all(userId, needle, needle);
   const worlds = db.prepare("SELECT id,name,description FROM worlds WHERE owner_id=? AND (name LIKE ? OR description LIKE ?) LIMIT 12").all(userId, needle, needle);
   const posts = db.prepare("SELECT p.id,p.content,p.created_at AS createdAt,u.username FROM posts p JOIN users u ON u.id=p.owner_id WHERE (p.visibility='public' OR p.owner_id=?) AND p.content LIKE ? LIMIT 12").all(userId, needle);

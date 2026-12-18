@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent, CSSProperties, ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Camera, House, Search, Compass, Globe2, MessagesSquare, Bell, Plus,
   UserRound, Menu, Heart, MessageCircle, Repeat2, Send, Bookmark,
-  MoreHorizontal, ChevronDown, X, ArrowLeft, ArrowRight, Sparkles,
+  X, ArrowLeft, ArrowRight, Sparkles,
   Clock3, Pause, Play, RefreshCw, Check, Circle, Settings as SettingsIcon,
   Users, MessageSquareText, ShieldCheck, KeyRound, LogOut, PlusCircle,
   LoaderCircle, ArrowUpRight, SlidersHorizontal, CheckCircle2, AlertCircle
 } from "lucide-react";
-import { api, post, ApiError } from "./api";
+import { api, post } from "./api";
 
 type User = { id: string; username: string; display_name: string; bio: string; avatar_url: string | null };
 type PostItem = {
@@ -53,7 +54,7 @@ function AuthView({ onAuth }: { onAuth: (user: User) => void }) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  async function submit(event: React.FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true); setError("");
     try {
@@ -106,6 +107,7 @@ export default function App() {
   const [showCreateWorld, setShowCreateWorld] = useState(false);
   const [showCharacterForm, setShowCharacterForm] = useState(false);
   const [showStoryForm, setShowStoryForm] = useState(false);
+  const [showProfileEditor, setShowProfileEditor] = useState(false);
   const [storyIndex, setStoryIndex] = useState<number | null>(null);
   const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
   const [showMore, setShowMore] = useState(false);
@@ -177,6 +179,17 @@ export default function App() {
   }, [user, page]);
 
   useEffect(() => {
+    if (!user || page !== "home") return;
+    let active = true;
+    const query = new URLSearchParams({ tab: feedTab });
+    if (activeWorldId) query.set("worldId", activeWorldId);
+    void api<{ posts: PostItem[] }>("/feed?" + query.toString())
+      .then(result => { if (active) setPosts(result.posts); })
+      .catch(err => { if (active) setPageError(err instanceof Error ? err.message : "Could not update the feed."); });
+    return () => { active = false; };
+  }, [user, page, feedTab, activeWorldId]);
+
+  useEffect(() => {
     if (!job?.id) return;
     const source = new EventSource("/api/generation/" + job.id + "/events");
     source.onmessage = event => {
@@ -221,7 +234,7 @@ export default function App() {
     setConversations([]); setJob(null); setPage("home");
   }
 
-  async function publishPost(event: React.FormEvent) {
+  async function publishPost(event: FormEvent) {
     event.preventDefault();
     if (!composer.trim()) return;
     try {
@@ -242,6 +255,54 @@ export default function App() {
       setPosts(current => current.map(p => p.id === item.id ? { ...p, saved: result.saved ? 1 : 0 } : p));
     } catch (err) { notify(err instanceof Error ? err.message : "Could not save post."); }
   }
+  async function repostPost(item: PostItem) {
+    try {
+      await post("/posts/" + item.id + "/repost");
+      await loadSocial();
+      notify("Post reposted.");
+    } catch (err) { notify(err instanceof Error ? err.message : "Could not repost."); }
+  }
+  async function sharePost(item: PostItem) {
+    try {
+      const result = await post<{ url: string }>("/posts/" + item.id + "/share");
+      const fullUrl = window.location.origin + result.url;
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(fullUrl);
+        notify("Post link copied.");
+      } else {
+        notify(fullUrl);
+      }
+    } catch (err) { notify(err instanceof Error ? err.message : "Could not share post."); }
+  }
+  async function toggleFollow(userId: string) {
+    try {
+      const result = await post<{ following: boolean }>("/users/" + userId + "/follow");
+      setSearchResults(current => ({
+        ...current,
+        users: (current.users ?? []).map(item => (item as Record<string, unknown>).id === userId
+          ? { ...(item as Record<string, unknown>), following: result.following ? 1 : 0 }
+          : item)
+      }));
+    } catch (err) { notify(err instanceof Error ? err.message : "Could not update follow."); }
+  }
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      const result = await api<{ user: User }>("/profile", {
+        method: "PATCH",
+        body: JSON.stringify({
+          displayName: String(form.get("displayName") || ""),
+          bio: String(form.get("bio") || ""),
+          avatarUrl: String(form.get("avatarUrl") || "").trim() || null
+        })
+      });
+      setUser(result.user);
+      setShowProfileEditor(false);
+      notify("Profile updated.");
+    } catch (err) { notify(err instanceof Error ? err.message : "Could not update profile."); }
+  }
+
   async function openComments(item: PostItem) {
     setCommenting(commenting === item.id ? null : item.id);
     if (!comments[item.id]) {
@@ -251,7 +312,7 @@ export default function App() {
       } catch (err) { notify(err instanceof Error ? err.message : "Could not load comments."); }
     }
   }
-  async function submitComment(postId: string, event: React.FormEvent) {
+  async function submitComment(postId: string, event: FormEvent) {
     event.preventDefault();
     if (!commentDraft.trim()) return;
     try {
@@ -263,7 +324,7 @@ export default function App() {
     } catch (err) { notify(err instanceof Error ? err.message : "Could not add comment."); }
   }
 
-  async function createStory(event: React.FormEvent) {
+  async function createStory(event: FormEvent) {
     event.preventDefault();
     try {
       await post("/stories", { content: storyText.trim(), background: "#1877F2" });
@@ -271,7 +332,7 @@ export default function App() {
     } catch (err) { notify(err instanceof Error ? err.message : "Could not publish story."); }
   }
 
-  async function createWorld(event: React.FormEvent<HTMLFormElement>) {
+  async function createWorld(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     try {
@@ -298,7 +359,7 @@ export default function App() {
     } catch (err) { notify(err instanceof Error ? err.message : "Could not load generation."); }
   }
 
-  async function createCharacter(event: React.FormEvent<HTMLFormElement>) {
+  async function createCharacter(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     try {
@@ -310,7 +371,7 @@ export default function App() {
     } catch (err) { notify(err instanceof Error ? err.message : "Could not save character."); }
   }
 
-  async function searchNow(event?: React.FormEvent) {
+  async function searchNow(event?: FormEvent) {
     event?.preventDefault();
     if (search.trim().length < 2) { setSearchResults({}); return; }
     try {
@@ -325,7 +386,7 @@ export default function App() {
       await loadSocial(); setActiveConversation(result.id); setPage("messages");
     } catch (err) { notify(err instanceof Error ? err.message : "Could not start conversation."); }
   }
-  async function sendMessage(event: React.FormEvent) {
+  async function sendMessage(event: FormEvent) {
     event.preventDefault();
     if (!activeConversation || !messageDraft.trim()) return;
     try {
@@ -406,7 +467,7 @@ export default function App() {
 
     <main className={"page-area page-" + page}>
       {page === "home" && <HomePage user={user} posts={posts} stories={stories} feedTab={feedTab} setFeedTab={setFeedTab}
-        composer={composer} setComposer={setComposer} publishPost={publishPost} toggleLike={toggleLike} toggleSave={toggleSave}
+        composer={composer} setComposer={setComposer} publishPost={publishPost} toggleLike={toggleLike} toggleSave={toggleSave} repostPost={repostPost} sharePost={sharePost}
         openComments={openComments} commenting={commenting} comments={comments} commentDraft={commentDraft}
         setCommentDraft={setCommentDraft} submitComment={submitComment} setStoryIndex={setStoryIndex}
         setShowStoryForm={setShowStoryForm} activeWorld={worlds.find(w => w.id === activeWorldId) ?? null} worlds={worlds}
@@ -427,10 +488,10 @@ export default function App() {
       {page === "characters" && <CharactersPage characters={characters} onAdd={() => setShowCharacterForm(true)} onMessage={startConversation} />}
       {page === "messages" && <MessagesPage conversations={conversations} activeId={activeConversation} onSelect={setActiveConversation}
         messages={messages} draft={messageDraft} setDraft={setMessageDraft} onSend={sendMessage} characters={characters} onStart={startConversation} />}
-      {page === "search" && <SearchPage value={search} setValue={setSearch} onSearch={searchNow} results={searchResults} onMessage={startConversation} />}
+      {page === "search" && <SearchPage value={search} setValue={setSearch} onSearch={searchNow} results={searchResults} onMessage={startConversation} onFollow={toggleFollow} />}
       {page === "explore" && <ExplorePage onSearch={() => setPage("search")} onWorlds={() => setPage("worlds")} onCharacters={() => setPage("characters")} />}
       {page === "notifications" && <NotificationsPage />}
-      {page === "profile" && <ProfilePage user={user} posts={posts} onEdit={() => notify("Profile editing will be added with account settings.")} />}
+      {page === "profile" && <ProfilePage user={user} posts={posts} onEdit={() => setShowProfileEditor(true)} />}
       {page === "settings" && <SettingsPage providers={providers} catalog={providerCatalog} usage={usage}
         onSaved={async () => {
           const [p, u] = await Promise.all([api<{ providers: Provider[] }>("/settings/ai/providers"), api<{ usage: Array<Record<string, unknown>> }>("/settings/ai/usage")]);
@@ -467,6 +528,16 @@ export default function App() {
       </form>
     </Modal>}
 
+    {showProfileEditor && <Modal title="Edit profile" onClose={() => setShowProfileEditor(false)}>
+      <form className="stack-form" onSubmit={saveProfile}>
+        <label>Display name<input name="displayName" required maxLength={60} defaultValue={user.display_name} /></label>
+        <label>Bio<textarea name="bio" rows={3} maxLength={160} defaultValue={user.bio} /></label>
+        <label>Avatar image URL<input name="avatarUrl" type="url" maxLength={1000} defaultValue={user.avatar_url || ""} placeholder="https://..." /></label>
+        <p className="form-hint">This updates your account profile. Uploaded-avatar storage will be added with the asset service.</p>
+        <button className="primary-button full-width">Save profile</button>
+      </form>
+    </Modal>}
+
     {showStoryForm && <Modal title="Create a story" onClose={() => setShowStoryForm(false)}>
       <form className="stack-form" onSubmit={createStory}>
         <label>Text story<textarea rows={5} maxLength={500} value={storyText} onChange={e => setStoryText(e.target.value)} placeholder="Share a moment..." required /></label>
@@ -488,10 +559,10 @@ export default function App() {
 
 function HomePage(props: {
   user: User; posts: PostItem[]; stories: Story[]; feedTab: string; setFeedTab: (v: string) => void;
-  composer: string; setComposer: (v: string) => void; publishPost: (e: React.FormEvent) => void;
-  toggleLike: (p: PostItem) => void; toggleSave: (p: PostItem) => void; openComments: (p: PostItem) => void;
+  composer: string; setComposer: (v: string) => void; publishPost: (e: FormEvent) => void;
+  toggleLike: (p: PostItem) => void; toggleSave: (p: PostItem) => void; repostPost: (p: PostItem) => void; sharePost: (p: PostItem) => void; openComments: (p: PostItem) => void;
   commenting: string | null; comments: Record<string, Comment[]>; commentDraft: string; setCommentDraft: (v: string) => void;
-  submitComment: (id: string, e: React.FormEvent) => void; setStoryIndex: (v: number) => void; setShowStoryForm: (v: boolean) => void;
+  submitComment: (id: string, e: FormEvent) => void; setStoryIndex: (v: number) => void; setShowStoryForm: (v: boolean) => void;
   activeWorld: World | null; worlds: World[]; setActiveWorldId: (v: string | null) => void;
   updateClock: (v: "pause" | "resume" | "advance") => void;
 }) {
@@ -540,14 +611,14 @@ function HomePage(props: {
           <div className="post-head">
             <Avatar src={item.avatarUrl} name={item.displayName} />
             <div className="post-author"><strong>{item.username}</strong><span>{item.displayName} · {timeAgo(item.createdAt)}</span></div>
-            <button className="icon-button post-more" aria-label="More post options"><MoreHorizontal size={20} /></button>
+  
           </div>
           <p className="post-copy" onDoubleClick={() => props.toggleLike(item)}>{item.content}</p>
           <div className="post-actions">
             <button className={item.liked ? "action-button liked" : "action-button"} onClick={() => props.toggleLike(item)}><Heart size={20} fill={item.liked ? "currentColor" : "none"} /><span>{item.likeCount}</span></button>
             <button className="action-button" onClick={() => props.openComments(item)}><MessageCircle size={20} /><span>{item.commentCount}</span></button>
-            <button className="action-button" onClick={() => props.openComments(item)} title="Discuss"><Repeat2 size={19} /></button>
-            <button className="action-button" title="Share"><Send size={19} /></button>
+            <button className="action-button" onClick={() => props.repostPost(item)} title="Repost"><Repeat2 size={19} /></button>
+            <button className="action-button" onClick={() => props.sharePost(item)} title="Share"><Send size={19} /></button>
             <button className={"action-button save-action" + (item.saved ? " saved" : "")} onClick={() => props.toggleSave(item)}><Bookmark size={20} fill={item.saved ? "currentColor" : "none"} /></button>
           </div>
           {props.commenting === item.id && <div className="comments-area">
@@ -611,7 +682,7 @@ function GenerationPanel({ job, worldName, onRetry, onOpenSettings }: { job: Gen
       <div className="orbit-centre"><Sparkles size={19} /><strong>{Math.round(job.progress)}%</strong><span>BUILDING WORLD</span></div>
       <div className="orbit-items">
         {(worldChars.length ? worldChars : Array.from({ length: 5 }, (_, i) => ({ id: String(i), name: "Character " + (i + 1), avatarUrl: null } as Character))).map((character, index) =>
-          <motion.div className="orbit-avatar" key={character.id} style={{ "--orbit-index": index, "--orbit-total": Math.max(1, worldChars.length || 5) } as React.CSSProperties}
+          <motion.div className="orbit-avatar" key={character.id} style={{ "--orbit-index": index, "--orbit-total": Math.max(1, worldChars.length || 5) } as CSSProperties}
             initial={{ opacity: 0, scale: 0.7 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: index * 0.1 }}>
             <Avatar src={character.avatarUrl} name={character.name} size="md" />
           </motion.div>)}
@@ -653,7 +724,7 @@ function CharactersPage({ characters, onAdd, onMessage }: { characters: Characte
 
 function MessagesPage({ conversations, activeId, onSelect, messages, draft, setDraft, onSend, characters, onStart }: {
   conversations: Conversation[]; activeId: string | null; onSelect: (id: string) => void; messages: Message[];
-  draft: string; setDraft: (v: string) => void; onSend: (e: React.FormEvent) => void;
+  draft: string; setDraft: (v: string) => void; onSend: (e: FormEvent) => void;
   characters: Character[]; onStart: (id: string, title: string) => void;
 }) {
   return <div className="messages-layout">
@@ -680,9 +751,9 @@ function MessagesPage({ conversations, activeId, onSelect, messages, draft, setD
   </div>;
 }
 
-function SearchPage({ value, setValue, onSearch, results, onMessage }: {
-  value: string; setValue: (v: string) => void; onSearch: (e?: React.FormEvent) => void;
-  results: Record<string, unknown[]>; onMessage: (id: string, name: string) => void;
+function SearchPage({ value, setValue, onSearch, results, onMessage, onFollow }: {
+  value: string; setValue: (v: string) => void; onSearch: (e?: FormEvent) => void;
+  results: Record<string, unknown[]>; onMessage: (id: string, name: string) => void; onFollow: (id: string) => void;
 }) {
   return <div className="narrow-page"><span className="eyebrow">DISCOVER</span><h1>Search</h1>
     <form className="search-form" onSubmit={onSearch}><Search size={18} /><input value={value} onChange={e => setValue(e.target.value)} placeholder="Search people, characters, worlds or posts" autoFocus /><button className="primary-button">Search</button></form>
@@ -692,6 +763,7 @@ function SearchPage({ value, setValue, onSearch, results, onMessage }: {
         return <div className="search-result" key={String(row.id ?? index)}>
           <div><strong>{String(row.displayName ?? row.name ?? row.username ?? row.content ?? "Result")}</strong><span>{String(row.description ?? row.bio ?? row.username ?? "")}</span></div>
           {kind === "characters" && <button className="text-button" onClick={() => onMessage(String(row.id), String(row.name))}>Message</button>}
+          {kind === "users" && <button className="secondary-button" onClick={() => onFollow(String(row.id))}>{row.following ? "Following" : "Follow"}</button>}
         </div>;
       })}
       {list.length === 0 && <p className="muted small">No matches yet.</p>}
@@ -749,7 +821,7 @@ function SettingsPage({ providers, catalog, usage, onSaved, onDeleted }: {
     else setModel("");
     setStatus("");
   }, [providerId]);
-  async function test(event: React.FormEvent) {
+  async function test(event: FormEvent) {
     event.preventDefault(); setTesting(true); setStatus("Testing a real request to the selected provider..."); setStatusKind("neutral");
     try {
       const result = await post<{ latencyMs: number; model: string }>("/settings/ai/providers/test", {
@@ -760,7 +832,7 @@ function SettingsPage({ providers, catalog, usage, onSaved, onDeleted }: {
     } catch (err) { setStatus(err instanceof Error ? err.message : "Connection test failed."); setStatusKind("error"); }
     finally { setTesting(false); }
   }
-  async function save(event: React.FormEvent) {
+  async function save(event: FormEvent) {
     event.preventDefault(); setSaving(true); setStatus("");
     try {
       await post("/settings/ai/providers", { providerId, apiKey, baseUrl: baseUrl || undefined, model, label: label || undefined, makeDefault: true });
@@ -825,7 +897,7 @@ function ContextColumn({ user, worlds, characters, activeWorldId, onSwitch, onWo
   </aside>;
 }
 
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
