@@ -495,9 +495,10 @@ router.post("/worlds/:id/clock/:action", (req, res) => {
   if (action === "pause" || action === "resume") {
     db.prepare("UPDATE worlds SET paused=?,updated_at=? WHERE id=?").run(action === "pause" ? 1 : 0, now(), world.id);
   } else if (action === "advance") {
-    const date = new Date(world.current_date + "T" + world.current_time + ":00Z");
-    date.setHours(date.getHours() + 1);
-    db.prepare("UPDATE worlds SET day_number=?,current_date=?,current_time=?,updated_at=? WHERE id=?")
+    const date = new Date(world.current_date + "T" + world.current_time + ":00:00.000Z");
+    if (Number.isNaN(date.getTime())) return res.status(409).json({ error: "This world's saved clock value is invalid." });
+    date.setUTCHours(date.getUTCHours() + 1);
+    db.prepare('UPDATE worlds SET day_number=?,"current_date"=?,"current_time"=?,updated_at=? WHERE id=?')
       .run(world.day_number + (date.toISOString().slice(0, 10) !== world.current_date ? 1 : 0), date.toISOString().slice(0, 10), date.toISOString().slice(11, 16), now(), world.id);
   } else return res.status(400).json({ error: "Unknown clock action." });
   const updated = db.prepare("SELECT day_number AS dayNumber,current_date AS currentDate,current_time AS currentTime,paused FROM worlds WHERE id=?").get(world.id);
