@@ -127,6 +127,35 @@ export async function generateWithAI(userId: string, task: ModelTask, messages: 
     .run(newId(), userId, config.providerId, result.model, task, result.inputTokens, result.outputTokens, result.durationMs, "success", now());
   return { ...result, providerId: config.providerId };
 }
+
+export type WebSearchResult={title:string;url:string;summary:string;content?:string};
+export async function searchWeb(userId:string,query:string,originalQuestion=query):Promise<WebSearchResult[]> {
+  const config=await resolveConfig(userId,"character_research");
+  if(config.providerId!=="deepseek")throw new ProviderError("Public web search is available with a configured DeepSeek provider.","WEB_SEARCH_UNAVAILABLE");
+  const base=config.baseUrl.replace(/\\/v1$/,"");
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),12000);
+  const started=Date.now();
+  try{
+    const response=await fetch(base+"/v1/tools/search",{
+      method:"POST",
+      headers:{"Content-Type":"application/json",Authorization:"Bearer "+config.apiKey},
+      body:JSON.stringify({query:query.slice(0,500),ori_question:originalQuestion.slice(0,1200),count:4,need_content:true}),
+      signal:controller.signal,redirect:"error"
+    });
+    const body=await response.json().catch(()=>({})) as {error?:{message?:string};results?:Array<{title?:string;url?:string;summary?:string;content?:string}>};
+    if(!response.ok)throw new ProviderError(body.error?.message??"Web search request failed ("+response.status+").","WEB_SEARCH_FAILED");
+    const results=(body.results??[]).filter(item=>typeof item.title==="string"&&typeof item.url==="string"&&typeof item.summary==="string")
+      .slice(0,4).map(item=>({title:item.title!,url:item.url!,summary:(item.summary??"").slice(0,1000),content:item.content?.slice(0,3200)}));
+    db.prepare("INSERT INTO ai_usage_logs (id,user_id,provider_id,model,task,input_tokens,output_tokens,duration_ms,status,created_at) VALUES(?,?,?,?,?,NULL,NULL,?,'success',?)")
+      .run(newId(),userId,config.providerId,config.model,"character_research",Date.now()-started,now());
+    return results;
+  }catch(error){
+    if(error instanceof ProviderError)throw error;
+    if(controller.signal.aborted)throw new ProviderError("Web search timed out.","WEB_SEARCH_TIMEOUT");
+    throw new ProviderError("Could not reach the configured web search service.","WEB_SEARCH_NETWORK");
+  }finally{clearTimeout(timer);}
+}
 export async function testProvider(input: ProviderInput) {
   if (!input.apiKey.trim()) throw new ProviderError("Enter an API key before testing.", "MISSING_KEY");
   const baseUrl = await validateProviderUrl(input.baseUrl || PROVIDERS[input.providerId].baseUrl, input.providerId);
