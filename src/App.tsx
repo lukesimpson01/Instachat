@@ -542,7 +542,7 @@ export default function App() {
       {page === "messages" && <MessagesPage conversations={conversations} activeId={activeConversation} onSelect={setActiveConversation}
         messages={messages} draft={messageDraft} setDraft={setMessageDraft} onSend={sendMessage} characters={characters} onStart={startConversation} />}
       {page === "groups" && <GroupChatsPage worlds={worlds} characters={characters} onOpen={id => { setActiveConversation(id); setPage("messages"); }} notify={notify} />}
-      {page === "simulation" && <SimulationSettingsPage worlds={worlds} characters={characters} notify={notify} />}
+      {page === "simulation" && <SimulationSettingsPage worlds={worlds} notify={notify} />}
       {page === "activities" && <ActivitiesPage worlds={worlds} characters={characters} notify={notify} />}
       {page === "investigations" && <InvestigationsPage worlds={worlds} notify={notify} />}
       {page === "search" && <SearchPage value={search} setValue={setSearch} onSearch={searchNow} results={searchResults} onMessage={startConversation} onFollow={toggleFollow} />}
@@ -1101,8 +1101,8 @@ type AutonomySettings = {
   groupParticipation:number;preferredTopics:string[];quietStart:string|null;quietEnd:string|null;enabled:number;
 };
 
-function SimulationSettingsPage({worlds,characters,notify}:{
-  worlds:World[];characters:Character[];notify:(message:string)=>void;
+function SimulationSettingsPage({worlds,notify}:{
+  worlds:World[];notify:(message:string)=>void;
 }) {
   const [settings,setSettings]=useState<SimulationSettings>({
     autonomyEnabled:true,socialFrequency:"balanced",proactiveDMs:true,proactiveDMFrequency:"balanced",

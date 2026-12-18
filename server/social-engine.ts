@@ -171,7 +171,7 @@ function executeDecision(event:SocialEvent,character:CharacterRow,visible:NonNul
       storeMemory({characterId:character.id,worldId:event.worldId,summary:"I commented on a post: "+decision.content.slice(0,180),memoryType:"comment",sourceType:"comment",sourceId:commentId,importance:.42,privacyScope:"world"});
       adjustRelationship({worldId:event.worldId,characterId:character.id,targetId:"user:"+visible.ownerId,friendship:.6,respect:.3});
     } else if(action==="dm"&&decision.content.trim()) {
-      createCharacterDM(character,event.worldId,visible.ownerId,decision.content.trim().slice(0,1000),event.id);
+      createCharacterDM(character,event.worldId,visible.ownerId,decision.content.trim().slice(0,1000),{actorType:"user",actorId:visible.ownerId});
       db.prepare("UPDATE character_autonomy SET last_proactive_at=?,updated_at=? WHERE world_id=? AND character_id=?")
         .run(stamp,stamp,event.worldId,character.id);
     } else if(action==="share") {
