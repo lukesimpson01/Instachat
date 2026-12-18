@@ -4,6 +4,8 @@ import { generateWithAI } from "./ai.js";
 import { storeMemory } from "./memory.js";
 import { adjustRelationship,relationshipLabel } from "./relationships.js";
 import { enqueueJob } from "./queue.js";
+import { addSoulDirective,promoteCharacter,ensureCharacterSoul,readCharacterSoul } from "./souls.js";
+import { knowledgeContext } from "./knowledge.js";
 import { addSoulDirective,promoteCharacter,ensureCharacterSoul } from "./souls.js";
 
 const stringField=()=>z.string().trim().min(1).max(32).regex(/^[A-Za-z0-9_.@ -]+$/);
@@ -137,10 +139,13 @@ function writeRumour(ownerId:string,worldId:string,action:Extract<GodfatherActio
 }
 function buildWorldContext(worldId:string,ownerId:string) {
   const world=db.prepare('SELECT name,description,"current_date" AS currentDate,"current_time" AS currentTime,day_number AS dayNumber,paused FROM worlds WHERE id=?').get(worldId) as {name:string;description:string;currentDate:string;currentTime:string;dayNumber:number;paused:number};
-  const characters=db.prepare(`SELECT c.id,c.name,c.username,c.bio,c.personality_json AS personality,
+  const characters=db.prepare(`SELECT c.id,c.name,c.username,c.bio,c.personality_json AS personality,wc.role,
+    COALESCE(m.status,'active') AS moderation,
     (SELECT COUNT(*) FROM posts p WHERE p.actor_id=c.id AND p.actor_type='character' AND p.world_id=?) AS posts
-    FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY c.name`)
-    .all(worldId,worldId) as Array<{id:string;name:string;username:string;bio:string;personality:string;posts:number}>;
+    FROM characters c JOIN world_characters wc ON wc.character_id=c.id
+    LEFT JOIN character_moderation m ON m.world_id=wc.world_id AND m.character_id=c.id
+    WHERE wc.world_id=? ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,c.name`)
+    .all(worldId,worldId) as Array<{id:string;name:string;username:string;bio:string;personality:string;role:string;moderation:string;posts:number}>;
   const posts=db.prepare(`SELECT p.id,p.content,p.hacked,p.created_at AS createdAt,c.name,c.username,
     (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likes
     FROM posts p LEFT JOIN characters c ON p.actor_type='character' AND c.id=p.actor_id
@@ -162,6 +167,14 @@ function buildWorldContext(worldId:string,ownerId:string) {
   const investigations=db.prepare("SELECT title,target_name AS targetName,target_profile AS targetProfile,status,suspicion,access_level AS accessLevel FROM fictional_investigations WHERE world_id=? ORDER BY created_at DESC LIMIT 15").all(worldId);
   const rumours=db.prepare("SELECT claim,status,created_at AS createdAt FROM world_rumours WHERE world_id=? ORDER BY created_at DESC LIMIT 20").all(worldId);
   const events=db.prepare("SELECT event_type AS type,actor_type AS actorType,actor_id AS actorId,entity_id AS entityId,metadata_json AS metadata,created_at AS createdAt FROM social_events WHERE world_id=? ORDER BY created_at DESC LIMIT 40").all(worldId);
+  const characterSouls=characters.map(character=>({username:character.username,role:character.role,moderation:character.moderation,soul:readCharacterSoul(worldId,character.id)}));
+  const profileViews=db.prepare(`SELECT c.username,c.name,wc.role,v.last_viewed_at AS lastViewedAt
+    FROM profile_views v JOIN characters c ON v.viewer_type='character' AND c.id=v.viewer_id
+    LEFT JOIN world_characters wc ON wc.world_id=v.world_id AND wc.character_id=c.id
+    WHERE v.target_user_id=(SELECT owner_id FROM worlds WHERE id=?) AND v.world_id=? ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END,v.last_viewed_at DESC LIMIT 60`).all(worldId,worldId);
+  const moderation=db.prepare(`SELECT c.username,m.status,m.reason,m.muted_at AS mutedAt,m.unmuted_at AS unmutedAt
+    FROM character_moderation m JOIN characters c ON c.id=m.character_id WHERE m.world_id=?`).all(worldId);
+  const randomEvents=db.prepare("SELECT event_type AS type,title,summary,created_at AS createdAt FROM world_random_events WHERE world_id=? ORDER BY created_at DESC LIMIT 25").all(worldId);
   const ownedWorlds=db.prepare('SELECT id,name,description,"current_date" AS currentDate,"current_time" AS currentTime,day_number AS dayNumber FROM worlds WHERE owner_id=? ORDER BY updated_at DESC LIMIT 12')
     .all(ownerId);
   const crossWorldPosts=db.prepare(`SELECT p.id,p.world_id AS worldId,w.name AS worldName,p.content,p.hacked,p.created_at AS createdAt,
@@ -184,10 +197,11 @@ function buildWorldContext(worldId:string,ownerId:string) {
     WHERE w.owner_id=? AND (c.username='godfather' OR c.personality_json LIKE '%godfatherAgent%')
     ORDER BY m.importance DESC,m.created_at DESC LIMIT 80`).all(ownerId);
   return JSON.stringify({
-    currentWorld:{world,characters,posts,comments:postComments,relationships,conversations,activities,investigations,rumours,events},
+    currentWorld:{world,characters,characterSouls,profileViews,moderation,randomEvents,posts,comments:postComments,relationships,conversations,activities,investigations,rumours,events},
     ownerWorlds:ownedWorlds,recentPostsFromOtherWorlds:crossWorldPosts,
     recentConversationsFromOtherWorlds:crossWorldMessages,relationshipOverview:globalRelationships,
-    GodfatherLongTermMemories:godfatherMemories
+    GodfatherLongTermMemories:godfatherMemories,
+    cachedKnowledge:knowledgeContext(ownerId,JSON.stringify({posts,comments:postComments,conversations,events})).slice(0,3500)
   }).slice(0,34000);
 }
 
@@ -329,6 +343,7 @@ export function ensureGodfatherForWorld(ownerId:string,worldId:string) {
     character={...character,personality:JSON.stringify(personality)};
   }
   db.prepare("INSERT OR IGNORE INTO world_characters (world_id,character_id,role,local_context_json,joined_at) VALUES(?,?,'guide','{}',?)").run(worldId,character.id,stamp);
+  ensureCharacterSoul(worldId,character.id,ownerId);
   db.prepare("INSERT INTO character_autonomy (world_id,character_id,sociability,initiative,posting_frequency,comment_frequency,messaging_frequency,group_participation,preferred_topics_json,enabled,updated_at) VALUES(?,?,88,88,50,75,65,85,?,1,?) ON CONFLICT(world_id,character_id) DO UPDATE SET sociability=88,initiative=88,group_participation=85,enabled=1,updated_at=excluded.updated_at")
     .run(worldId,character.id,JSON.stringify(["social strategy","relationships","rumours","public opinion","the world"]),stamp);
   return character;
