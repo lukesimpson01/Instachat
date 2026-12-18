@@ -198,10 +198,10 @@ export default function App() {
     event.preventDefault();if(!worldManager)return;
     const form=new FormData(event.currentTarget);setWorldManagerBusy(true);
     try {
-      await api("/worlds/"+worldManager.id,{method:"PATCH",body:{
+      await api("/worlds/"+worldManager.id,{method:"PATCH",body:JSON.stringify({
         name:String(form.get("name")||""),description:String(form.get("description")||""),
         setting:String(form.get("setting")||""),genre:String(form.get("genre")||""),timePeriod:String(form.get("timePeriod")||"")
-      }});
+      })});
       await refreshManagedWorld(worldManager.id);notify("World details updated.");
     } catch(error) { notify(error instanceof Error?error.message:"Could not update world."); }
     finally {setWorldManagerBusy(false);}
