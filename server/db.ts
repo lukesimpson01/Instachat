@@ -396,6 +396,87 @@ db.exec(`
     outcome TEXT NOT NULL,
     created_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS character_souls (
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(world_id,character_id)
+  );
+  CREATE TABLE IF NOT EXISTS character_moderation (
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'active',
+    reason TEXT NOT NULL DEFAULT '',
+    muted_by TEXT,
+    muted_at TEXT,
+    unmuted_at TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(world_id,character_id)
+  );
+  CREATE TABLE IF NOT EXISTS character_promotions (
+    id TEXT PRIMARY KEY,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL,
+    promoted_at TEXT NOT NULL,
+    UNIQUE(world_id,character_id)
+  );
+  CREATE TABLE IF NOT EXISTS profile_views (
+    target_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    world_id TEXT REFERENCES worlds(id) ON DELETE CASCADE,
+    viewer_type TEXT NOT NULL CHECK(viewer_type IN ('user','character')),
+    viewer_id TEXT NOT NULL,
+    first_viewed_at TEXT NOT NULL,
+    last_viewed_at TEXT NOT NULL,
+    PRIMARY KEY(target_user_id,world_id,viewer_type,viewer_id)
+  );
+  CREATE TABLE IF NOT EXISTS post_views (
+    post_id TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    viewer_type TEXT NOT NULL CHECK(viewer_type IN ('user','character')),
+    viewer_id TEXT NOT NULL,
+    viewed_at TEXT NOT NULL,
+    PRIMARY KEY(post_id,viewer_type,viewer_id)
+  );
+  CREATE TABLE IF NOT EXISTS world_initial_snapshots (
+    world_id TEXT PRIMARY KEY REFERENCES worlds(id) ON DELETE CASCADE,
+    snapshot_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS world_event_state (
+    world_id TEXT PRIMARY KEY REFERENCES worlds(id) ON DELETE CASCADE,
+    next_event_at TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_event_id TEXT,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS world_random_events (
+    id TEXT PRIMARY KEY,
+    world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
+    event_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    entity_id TEXT,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS world_knowledge (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    normalized_term TEXT NOT NULL,
+    term TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    source_title TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    searched_at TEXT NOT NULL,
+    PRIMARY KEY(user_id,normalized_term)
+  );
+  CREATE INDEX IF NOT EXISTS idx_profile_views_target ON profile_views(target_user_id,last_viewed_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_post_views_post ON post_views(post_id,viewed_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_world_random_events ON world_random_events(world_id,created_at DESC);
+
   CREATE INDEX IF NOT EXISTS idx_world_savepoints_world ON world_savepoints(world_id,created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_world_rumours_active ON world_rumours(world_id,status,created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_godfather_actions_world ON godfather_action_logs(world_id,created_at DESC);
@@ -432,6 +513,10 @@ ensureColumn("comments", "actor_id TEXT");
 ensureColumn("posts", "actor_type TEXT NOT NULL DEFAULT 'user'");
 ensureColumn("posts", "actor_id TEXT");
 ensureColumn("posts", "hacked INTEGER NOT NULL DEFAULT 0");
+ensureColumn("posts", "media_url TEXT");
+ensureColumn("posts", "image_prompt TEXT");
+ensureColumn("posts", "media_kind TEXT");
+ensureColumn("characters", "social_links_json TEXT NOT NULL DEFAULT '{}'");
 ensureColumn("notifications", "world_id TEXT");
 
 
