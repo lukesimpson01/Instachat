@@ -174,13 +174,13 @@ try {
       setting: "CI environment",
       genre: "Smoke test",
       timePeriod: "Present day",
-      profile: { username: "ci_profile", displayName: "CI Profile", bio: "A profile used by the smoke test.", avatarUrl: null }
+      profile: { username: "ci_profile", displayName: "CI Profile", age: 25, bio: "A profile used by the smoke test.", avatarUrl: null }
     }
   });
   if (!world.worldId || !world.generation?.id) throw new Error("World creation did not persist a generation job.");
   const createdProfile = await call("/api/worlds/" + world.worldId + "/profile");
-  if (createdProfile.profile?.username !== "ci_profile" || createdProfile.profile?.display_name !== "CI Profile") {
-    throw new Error("World-specific profile identity was not persisted: " + JSON.stringify(createdProfile.profile ?? null));
+  if (createdProfile.profile?.username !== "ci_profile" || createdProfile.profile?.display_name !== "CI Profile" || createdProfile.profile?.age !== 25) {
+    throw new Error("World-specific profile identity and age were not persisted: " + JSON.stringify(createdProfile.profile ?? null));
   }
   const savedProfiles = await call("/api/world-profiles");
   if (!savedProfiles.profiles?.some(item => item.worldId === world.worldId && item.username === "ci_profile")) throw new Error("Saved world profiles were not available for reuse.");
