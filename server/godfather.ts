@@ -11,6 +11,7 @@ const ActionSchema=z.discriminatedUnion("type",[
   z.object({type:z.literal("edit_profile"),targetUsername:stringField(),name:z.string().trim().min(1).max(80).optional(),username:z.string().trim().min(2).max(30).regex(/^[A-Za-z0-9_.]+$/).optional(),bio:z.string().max(280).optional()}),
   z.object({type:z.literal("influence_character"),targetUsername:stringField(),directive:z.string().trim().min(3).max(1200),preferredTopics:z.array(z.string().max(80)).max(12).optional(),sociability:z.number().min(0).max(100).optional(),initiative:z.number().min(0).max(100).optional()}),
   z.object({type:z.literal("set_relationship"),actorUsername:stringField(),targetUsername:stringField(),friendship:z.number().min(0).max(100).optional(),trust:z.number().min(0).max(100).optional(),respect:z.number().min(0).max(100).optional(),loyalty:z.number().min(0).max(100).optional(),rivalry:z.number().min(0).max(100).optional()}),
+  z.object({type:z.literal("set_user_relationship"),actorUsername:stringField(),friendship:z.number().min(0).max(100).optional(),trust:z.number().min(0).max(100).optional(),respect:z.number().min(0).max(100).optional(),loyalty:z.number().min(0).max(100).optional(),rivalry:z.number().min(0).max(100).optional()}),
   z.object({type:z.literal("start_rumour"),targetUsername:stringField(),claim:z.string().trim().min(8).max(900),spreaders:z.array(z.object({username:stringField(),post:z.string().trim().min(3).max(500)})).min(1).max(8),targetResponse:z.string().trim().min(3).max(700)}),
   z.object({type:z.literal("message_character"),targetUsername:stringField(),content:z.string().trim().min(1).max(1000)}),
   z.object({type:z.literal("create_investigation"),title:z.string().trim().min(2).max(100),targetName:z.string().trim().min(2).max(80),targetProfile:z.string().max(1000).default("")}),
@@ -74,6 +75,24 @@ function setRelationship(worldId:string,actor:CharacterRecord,target:CharacterRe
     rivalry:next.rivalry-(current?.rivalry??0)});
   return relationshipLabel(next.friendship,next.trust,next.rivalry);
 }
+function setUserRelationship(worldId:string,actor:CharacterRecord,userId:string,values:Extract<GodfatherAction,{type:"set_user_relationship"}>) {
+  const targetId="user:"+userId;
+  const current=db.prepare("SELECT friendship,trust,respect,loyalty,rivalry FROM character_relationships WHERE world_id=? AND character_id=? AND target_id=?")
+    .get(worldId,actor.id,targetId) as {friendship:number;trust:number;respect:number;loyalty:number;rivalry:number}|undefined;
+  const next={
+    friendship:clamp(values.friendship??current?.friendship??8),
+    trust:clamp(values.trust??current?.trust??8),
+    respect:clamp(values.respect??current?.respect??10),
+    loyalty:clamp(values.loyalty??current?.loyalty??5),
+    rivalry:clamp(values.rivalry??current?.rivalry??0)
+  };
+  adjustRelationship({worldId,characterId:actor.id,targetId,
+    friendship:next.friendship-(current?.friendship??8),trust:next.trust-(current?.trust??8),
+    respect:next.respect-(current?.respect??10),loyalty:next.loyalty-(current?.loyalty??5),
+    rivalry:next.rivalry-(current?.rivalry??0)});
+  return relationshipLabel(next.friendship,next.trust,next.rivalry);
+}
+
 function openCharacterConversation(ownerId:string,worldId:string,character:CharacterRecord,godfather:CharacterRecord) {
   const existing=db.prepare(`SELECT c.id FROM conversations c
     JOIN conversation_members u ON u.conversation_id=c.id AND u.actor_type='user' AND u.actor_id=?
@@ -193,6 +212,12 @@ function executeAction(ownerId:string,requesterId:string,worldId:string,godfathe
     if(!actor||!target||actor.id===target.id)return "Relationship not changed: choose two different characters in this world.";
     const label=setRelationship(worldId,actor,target,action);
     return "Changed "+actor.name+"'s relationship with "+target.name+" to "+label+".";
+  }
+  if(action.type==="set_user_relationship"){
+    const actor=characterInWorld(worldId,action.actorUsername);
+    if(!actor)return "Relationship not changed: that character is not in this world.";
+    const label=setUserRelationship(worldId,actor,requesterId,action);
+    return "Changed "+actor.name+" relationship with you to "+label+".";
   }
   if(action.type==="start_rumour")return writeRumour(ownerId,worldId,action);
   if(action.type==="message_character"){
