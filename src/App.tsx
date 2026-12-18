@@ -17,7 +17,7 @@ type PostItem = {
   username: string; displayName: string; avatarUrl: string | null;
   likeCount: number; commentCount: number; liked: number; saved: number; hacked?: number | boolean; mediaUrl?:string|null; imagePrompt?:string|null; mediaKind?:string|null;
 };
-type Story = { id: string; content: string; background: string; username: string; displayName: string; avatarUrl: string | null; createdAt: string };
+type Story = { id: string; ownerId?:string; content: string; background: string; username: string; displayName: string; avatarUrl: string | null; createdAt: string };
 type World = { id: string; name: string; description: string; dayNumber: number; currentDate: string; currentTime: string; paused: number; characterCount: number };
 type Character = { id: string; name: string; username: string; bio: string; avatarUrl: string | null; kind: string; personality: { description?: string; traits?: string[] }; worldCount: number };
 type Task = { id: string; label: string; weight: number; status: "pending" | "running" | "completed" | "failed"; progress: number; error?: string };
@@ -124,6 +124,9 @@ export default function App() {
   const [searchResults, setSearchResults] = useState<Record<string, unknown[]>>({});
   const [feedTab, setFeedTab] = useState("For You");
   const [composer, setComposer] = useState("");
+  const [composerImageMode,setComposerImageMode]=useState<"none"|"upload"|"prompt">("none");
+  const [composerImageFile,setComposerImageFile]=useState<File|null>(null);
+  const [composerImagePrompt,setComposerImagePrompt]=useState("");
   const [storyText, setStoryText] = useState("");
   const [commenting, setCommenting] = useState<string | null>(null);
   const [commentDraft, setCommentDraft] = useState("");
@@ -406,10 +409,20 @@ export default function App() {
 
   async function publishPost(event: FormEvent) {
     event.preventDefault();
-    if (!composer.trim()) return;
+    if (!composer.trim()&&!composerImageFile&&!composerImagePrompt.trim()) return;
     try {
-      await post("/posts", { content: composer.trim(), worldId: activeWorldId });
-      setComposer(""); await loadSocial(); notify("Post shared.");
+      const created=await post<{id:string}>("/posts", {
+        content:composer.trim()||" ",
+        worldId:activeWorldId,
+        mediaKind:composerImageMode,
+        imagePrompt:composerImageMode==="prompt"?composerImagePrompt.trim():undefined
+      });
+      if(composerImageMode==="upload"&&composerImageFile){
+        const dataBase64=await readImageAsDataUrl(composerImageFile);
+        await post("/assets/upload",{mimeType:composerImageFile.type,dataBase64,targetType:"post",targetId:created.id,attribution:"User-uploaded post image"});
+      }
+      setComposer("");setComposerImageMode("none");setComposerImageFile(null);setComposerImagePrompt("");
+      await loadSocial();notify("Post shared.");
     } catch (err) { notify(err instanceof Error ? err.message : "Could not publish post."); }
   }
 
