@@ -580,9 +580,9 @@ export default function App() {
     if(kind==="shared_content"||kind==="character_dm"||kind==="dm_received"){
       if(id){setActiveConversation(id);setPage("messages");return;}
     }
-    if(item.actorType==="user"&&typeof item.actorId==="string"){setOpenedProfileId(item.actorId);return;}
     const linkedPostId=typeof item.postId==="string"?item.postId:null;
     if(linkedPostId){openPost(linkedPostId);return;}
+    if(item.actorType==="user"&&typeof item.actorId==="string"){setOpenedProfileId(item.actorId);return;}
     if(id&&kind.includes("post")){openPost(id);return;}
     if(typeof item.worldId==="string"){setActiveWorldId(item.worldId);setPage("home");}
   }
