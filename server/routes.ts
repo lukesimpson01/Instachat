@@ -15,7 +15,7 @@ import { isWorldMember, canReadPost } from "./permissions.js";
 
 export const router = Router();
 
-type PostRecord = { id:string; ownerId:string; worldId:string|null; content:string; visibility:string; createdAt:string; username:string; displayName:string; avatarUrl:string|null; actorType?:string; actorId?:string|null; likeCount:number; commentCount:number; liked?:number; saved?:number };
+type PostRecord = { id:string; ownerId:string; worldId:string|null; content:string; visibility:string; createdAt:string; username:string; displayName:string; avatarUrl:string|null; actorType?:string; actorId?:string|null; mediaUrl?:string|null; imagePrompt?:string|null; mediaKind?:string|null; likeCount:number; commentCount:number; liked?:number; saved?:number };
 
 function recordEvent(input: {
   worldId?: string | null; actorType: string; actorId: string; type: string;
@@ -94,7 +94,7 @@ router.get("/feed", (req, res) => {
     if(worldId){if(!isWorldMember(worldId,userId))return res.status(404).json({error:"World not found."});params.push(worldId);}
   } else if(tab==="Trending") order="likeCount DESC,p.created_at DESC";
   const rows=db.prepare(`
-    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,
+    SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,p.media_url AS mediaUrl,p.image_prompt AS imagePrompt,p.media_kind AS mediaKind,
       CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
       CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
       CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
@@ -181,18 +181,22 @@ router.post("/posts", (req, res) => {
   const parsed = z.object({
     content: z.string().trim().min(1).max(400),
     worldId: z.string().optional().nullable(),
-    visibility: z.enum(["public", "followers", "private"]).default("public")
+    visibility: z.enum(["public", "followers", "private"]).default("public"),
+    mediaKind:z.enum(["none","upload","prompt"]).default("none"),
+    imagePrompt:z.string().trim().max(1200).optional()
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Posts must contain between 1 and 400 characters." });
+  if(parsed.data.mediaKind==="prompt"&&!parsed.data.imagePrompt?.trim()) return res.status(400).json({error:"Add text describing the mock image."});
   if (parsed.data.worldId) {
     if(!isWorldMember(parsed.data.worldId,userId)) return res.status(404).json({error:"World not found."});
   }
   const id = newId();
   const stamp = now();
-  db.prepare("INSERT INTO posts (id,owner_id,world_id,content,visibility,created_at,updated_at) VALUES(?,?,?,?,?,?,?)")
-    .run(id, userId, parsed.data.worldId ?? null, parsed.data.content, parsed.data.visibility, stamp, stamp);
+  db.prepare("INSERT INTO posts (id,owner_id,world_id,content,visibility,created_at,updated_at,media_kind,image_prompt) VALUES(?,?,?,?,?,?,?,?,?)")
+    .run(id, userId, parsed.data.worldId ?? null, parsed.data.content, parsed.data.visibility, stamp, stamp,
+      parsed.data.mediaKind==="none"?null:parsed.data.mediaKind,parsed.data.mediaKind==="prompt"?parsed.data.imagePrompt?.trim()??null:null);
   recordEvent({ worldId: parsed.data.worldId, actorType: "user", actorId: userId, type: "post.created", entityId: id, visibility: parsed.data.visibility });
-  res.status(201).json({ id, createdAt: stamp });
+  res.status(201).json({ id, createdAt: stamp,mediaKind:parsed.data.mediaKind,imagePrompt:parsed.data.imagePrompt??null });
 });
 
 router.post("/posts/:id/like", (req, res) => {
