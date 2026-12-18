@@ -129,6 +129,7 @@ export default function App() {
   const [shareTarget, setShareTarget] = useState<PostItem | null>(null);
   const [openedPostId, setOpenedPostId] = useState<string | null>(null);
   const [openedProfileId, setOpenedProfileId] = useState<string | null>(null);
+  const [followerList, setFollowerList] = useState<{userId:string;kind:"followers"|"following"}|null>(null);
   const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressed = useRef(false);
@@ -690,7 +691,7 @@ export default function App() {
       {page === "search" && <SearchPage value={search} setValue={setSearch} onSearch={searchNow} results={searchResults} onMessage={startConversation} onFollow={toggleFollow} onOpenPost={openPost} onOpenProfile={id => setOpenedProfileId(id)} />}
       {page === "explore" && <ExplorePage onSearch={() => setPage("search")} onWorlds={() => setPage("worlds")} onCharacters={() => setPage("characters")} />}
       {page === "notifications" && <NotificationsPage onOpen={openNotification} notify={notify} />}
-      {page === "profile" && <ProfilePage user={user} posts={posts} onEdit={() => setShowProfileEditor(true)} />}
+      {page === "profile" && <ProfilePage user={user} posts={posts} onEdit={() => setShowProfileEditor(true)} onOpenPost={openPost} onOpenList={kind=>setFollowerList({userId:user.id,kind})} />}
       {page === "settings" && <SettingsPage providers={providers} catalog={providerCatalog} usage={usage}
         onSaved={async () => {
           const [p, u] = await Promise.all([api<{ providers: Provider[] }>("/settings/ai/providers"), api<{ usage: Array<Record<string, unknown>> }>("/settings/ai/usage")]);
@@ -764,6 +765,8 @@ export default function App() {
     </Modal>}
     {openedPostId && <PostDetailModal postId={openedPostId} onClose={closePostDetail} onShare={sharePost} notify={notify} />}
     {openedProfileId && <ProfileDetailModal userId={openedProfileId} onClose={() => setOpenedProfileId(null)} onOpenPost={id => { setOpenedProfileId(null); openPost(id); }} onMessage={startUserConversation} />}
+    {followerList && <FollowerListModal userId={followerList.userId} kind={followerList.kind} onClose={()=>setFollowerList(null)} onOpenProfile={id=>{setFollowerList(null);setOpenedProfileId(id);}} onFollow={toggleFollow} />}
+    {worldTransition && <WorldTransition transition={worldTransition} />}
     {shareTarget && <SharePostModal item={shareTarget} conversations={conversations} characters={characters}
       onClose={() => setShareTarget(null)} onSend={sendPostToRecipient} onSent={loadSocial} onCopyLink={() => copyPostLink(shareTarget)} />}
 
