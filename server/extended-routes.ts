@@ -366,7 +366,7 @@ extendedRouter.post("/world-session/enter",(req,res)=>{
     .run(userId,parsed.data.worldId,stamp,stamp);
   const godfather=ensureGodfatherForWorld(userId,parsed.data.worldId);
   const conversationId=sendGodfatherIntro(userId,parsed.data.worldId,godfather);
-  const world=db.prepare("SELECT id,name,description,day_number AS dayNumber,"current_date" AS currentDate,"current_time" AS currentTime,paused FROM worlds WHERE id=?").get(parsed.data.worldId);
+  const world=db.prepare(`SELECT id,name,description,day_number AS dayNumber,"current_date" AS currentDate,"current_time" AS currentTime,paused FROM worlds WHERE id=?`).get(parsed.data.worldId);
   const characters=db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY c.name")
     .all(parsed.data.worldId);
   res.json({session:{worldId:parsed.data.worldId,enteredAt:stamp,lastSavedAt:null},world,characters,godfather:{id:godfather.id,username:godfather.username,conversationId},previousSave});
