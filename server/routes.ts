@@ -705,6 +705,18 @@ router.get("/users/:id/insights",(req,res)=>{
     (SELECT COUNT(*) FROM story_reactions r WHERE r.story_id=s.id) AS reactions
     FROM stories s WHERE s.owner_id=? ORDER BY s.created_at DESC LIMIT 60`).all(userId);
   const visits=db.prepare("SELECT COUNT(*) AS count FROM profile_views WHERE target_user_id=?").get(userId) as {count:number};
+  const profileVisitors=db.prepare(`SELECT v.viewer_type AS viewerType,
+    CASE WHEN v.viewer_type='user' THEN u.id ELSE c.id END AS id,
+    CASE WHEN v.viewer_type='user' THEN u.username ELSE c.username END AS username,
+    CASE WHEN v.viewer_type='user' THEN u.display_name ELSE c.name END AS displayName,
+    CASE WHEN v.viewer_type='user' THEN u.avatar_url ELSE c.avatar_url END AS avatarUrl,
+    COALESCE(wc.role,'account') AS role,w.name AS worldName,v.last_viewed_at AS lastViewedAt
+    FROM profile_views v LEFT JOIN users u ON v.viewer_type='user' AND u.id=v.viewer_id
+    LEFT JOIN characters c ON v.viewer_type='character' AND c.id=v.viewer_id
+    LEFT JOIN world_characters wc ON wc.world_id=v.world_id AND wc.character_id=c.id
+    LEFT JOIN worlds w ON w.id=v.world_id
+    WHERE v.target_user_id=?
+    ORDER BY CASE WHEN v.viewer_type='character' THEN CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 ELSE 2 END ELSE 3 END,v.last_viewed_at DESC LIMIT 150`).all(userId);
   const summary=db.prepare(`SELECT
     (SELECT COUNT(*) FROM posts WHERE owner_id=?) AS posts,
     (SELECT COUNT(*) FROM post_likes l JOIN posts p ON p.id=l.post_id WHERE p.owner_id=?)+(SELECT COUNT(*) FROM character_likes l JOIN posts p ON p.id=l.post_id WHERE p.owner_id=?) AS likes,
