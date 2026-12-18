@@ -142,7 +142,9 @@ try {
   });
   if (!world.worldId || !world.generation?.id) throw new Error("World creation did not persist a generation job.");
   const createdProfile = await call("/api/worlds/" + world.worldId + "/profile");
-  if (createdProfile.profile?.username !== "ci_profile" || createdProfile.profile?.display_name !== "CI Profile") throw new Error("World-specific profile identity was not persisted.");
+  if (createdProfile.profile?.username !== "ci_profile" || createdProfile.profile?.display_name !== "CI Profile") {
+    throw new Error("World-specific profile identity was not persisted: " + JSON.stringify(createdProfile.profile ?? null));
+  }
   const savedProfiles = await call("/api/world-profiles");
   if (!savedProfiles.profiles?.some(item => item.worldId === world.worldId && item.username === "ci_profile")) throw new Error("Saved world profiles were not available for reuse.");
 
