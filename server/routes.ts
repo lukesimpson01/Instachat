@@ -8,6 +8,7 @@ import { deleteProvider, listProviders, providerCatalog, saveProvider, testProvi
 import { boundedText } from "./logic.js";
 import { enqueueCharacterReply } from "./messaging.js";
 import { enqueueJob } from "./queue.js";
+import { promoteCharacter,ensureCharacterSoul } from "./souls.js";
 import { isWorldMember, canReadPost } from "./permissions.js";
 
 
@@ -475,22 +476,36 @@ router.get("/conversations/:id/messages", (req, res) => {
 
 router.post("/conversations/:id/messages", (req, res) => {
   const userId = authenticatedId(req);
-  const member = db.prepare("SELECT 1 AS yes FROM conversation_members WHERE conversation_id=? AND actor_type='user' AND actor_id=?").get(req.params.id, userId);
-  if (!member) return res.status(404).json({ error: "Conversation not found." });
-  const parsed = z.object({ content: z.string().trim().min(1).max(4000) }).safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Messages must contain 1–4,000 characters." });
-  const id = newId();
-  const stamp = now();
-  db.prepare("INSERT INTO messages (id,conversation_id,sender_type,sender_id,content,created_at) VALUES(?,?,'user',?,?,?)")
-    .run(id, req.params.id, userId, parsed.data.content, stamp);
-  db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(stamp, req.params.id);
-  const world = db.prepare("SELECT world_id,kind FROM conversations WHERE id=?").get(req.params.id) as { world_id: string | null;kind:string };
-  recordEvent({ worldId: world.world_id, actorType: "user", actorId: userId, type: "dm.sent", entityId: id, visibility: "private" });
-  if(world.kind==="group") enqueueJob("group_chat_burst",{conversationId:req.params.id,force:true},"group-burst-user:"+id);
-  else enqueueCharacterReply(req.params.id, userId);
-  res.status(201).json({ id, createdAt: stamp });
+  const conversation=db.prepare("SELECT c.world_id AS worldId,c.kind FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id AND cm.actor_type='user' AND cm.actor_id=? WHERE c.id=?")
+    .get(userId,req.params.id) as {worldId:string|null;kind:string}|undefined;
+  if (!conversation) return res.status(404).json({ error: "Conversation not found." });
+  const parsed = z.object({
+    content:z.string().trim().min(1).max(4000),
+    targetType:z.enum(["character"]).optional(),
+    targetId:z.string().min(1).max(80).optional()
+  }).refine(value=>Boolean(value.targetType)===Boolean(value.targetId)).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Messages must contain 1–4,000 characters and an optional valid character target." });
+  let sharedType:string|null=null,sharedId:string|null=null;
+  if(parsed.data.targetId){
+    const godfatherMember=db.prepare("SELECT 1 FROM conversation_members cm JOIN characters ch ON ch.id=cm.actor_id WHERE cm.conversation_id=? AND cm.actor_type='character' AND lower(ch.username)='godfather'").get(req.params.id);
+    if(!godfatherMember||!conversation.worldId)return res.status(400).json({error:"Character targeting is available only in a Godfather world conversation."});
+    const target=db.prepare("SELECT id,owner_id AS ownerId FROM characters WHERE id=?").get(parsed.data.targetId) as {id:string;ownerId:string}|undefined;
+    if(!target||!db.prepare("SELECT 1 FROM world_characters WHERE world_id=? AND character_id=?").get(conversation.worldId,target.id)){
+      return res.status(404).json({error:"Choose a character profile from this world."});
+    }
+    promoteCharacter(conversation.worldId,target.id,target.ownerId,"was explicitly selected by the user as a Godfather target");
+    ensureCharacterSoul(conversation.worldId,target.id,target.ownerId);
+    sharedType="character_target";sharedId=target.id;
+  }
+  const id=newId(),stamp=now();
+  db.prepare("INSERT INTO messages (id,conversation_id,sender_type,sender_id,content,shared_type,shared_id,created_at) VALUES(?,?,'user',?,?,?,?,?)")
+    .run(id,req.params.id,userId,parsed.data.content,sharedType,sharedId,stamp);
+  db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(stamp,req.params.id);
+  recordEvent({worldId:conversation.worldId,actorType:"user",actorId:userId,type:"dm.sent",entityId:id,visibility:"private"});
+  if(conversation.kind==="group") enqueueJob("group_chat_burst",{conversationId:req.params.id,force:true},"group-burst-user:"+id);
+  else enqueueCharacterReply(req.params.id,userId);
+  res.status(201).json({id,createdAt:stamp,sharedType,sharedId});
 });
-
 router.get("/notifications", (req, res) => {
   const userId=authenticatedId(req);
   const notifications=db.prepare(`
