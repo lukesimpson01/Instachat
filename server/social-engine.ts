@@ -5,6 +5,9 @@ import { storeMemory } from "./memory.js";
 import { adjustRelationship } from "./relationships.js";
 import { awardExperience } from "./progression.js";
 import { enqueueJob } from "./queue.js";
+import { searchMemories,buildMemoryContext } from "./memory.js";
+import { readCharacterSoul,ensureCharacterSoul } from "./souls.js";
+import { researchText,knowledgeContext } from "./knowledge.js";
 
 const DecisionSchema=z.object({
   action:z.enum(["ignore","view","like","comment","share","dm"]),
@@ -19,7 +22,7 @@ type SocialEvent={
 };
 type CharacterRow={
   id:string;ownerId:string;name:string;username:string;bio:string;
-  personality:string;autonomy:string|null;relationship:number|null;sociability:number;
+  personality:string;autonomy:string|null;relationship:number|null;sociability:number;role:string;moderation:string;worldId:string;
 };
 
 function wordSet(text:string) {
@@ -48,18 +51,19 @@ function attentionScore(input:{
 function getVisibleEvent(event:SocialEvent,worldOwnerId:string) {
   if(event.visibility==="private"||event.visibility==="hidden") return null;
   if(event.eventType==="post.created") {
-    const post=db.prepare("SELECT id,owner_id AS ownerId,content,visibility,actor_type AS actorType,actor_id AS actorId FROM posts WHERE id=?")
+    const post=db.prepare("SELECT id,owner_id AS ownerId,content,visibility,actor_type AS actorType,actor_id AS actorId,media_url AS mediaUrl,image_prompt AS imagePrompt FROM posts WHERE id=?")
       .get(event.entityId) as {id:string;ownerId:string;content:string;visibility:string;actorType:string;actorId:string|null}|undefined;
     if(!post||post.visibility==="private") return null;
     if(post.visibility==="followers"&&!db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(worldOwnerId,post.ownerId)) return null;
-    return {type:"post" as const,id:post.id,ownerId:post.ownerId,content:post.content,visibility:post.visibility,actorType:post.actorType,actorId:post.actorId??post.ownerId};
+    let viral=false;try{viral=Boolean((JSON.parse(event.metadata||"{}") as {viral?:boolean}).viral);}catch{}
+    return {type:"post" as const,id:post.id,ownerId:post.ownerId,content:post.content,mediaUrl:post.mediaUrl,imagePrompt:post.imagePrompt,visibility:post.visibility,actorType:post.actorType,actorId:post.actorId??post.ownerId,viral};
   }
   if(event.eventType==="comment.created") {
     const comment=db.prepare("SELECT c.id,c.post_id AS postId,c.owner_id AS ownerId,c.actor_type AS actorType,c.actor_id AS actorId,c.content,p.content AS postContent,p.owner_id AS postOwner,p.visibility FROM comments c JOIN posts p ON p.id=c.post_id WHERE c.id=?")
       .get(event.entityId) as {id:string;postId:string;ownerId:string;actorType:string;actorId:string|null;content:string;postContent:string;postOwner:string;visibility:string}|undefined;
     if(!comment||comment.visibility==="private") return null;
     if(comment.visibility==="followers"&&!db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(worldOwnerId,comment.postOwner)) return null;
-    return {type:"comment" as const,id:comment.id,postId:comment.postId,ownerId:comment.ownerId,visibility:comment.visibility,actorType:comment.actorType,actorId:comment.actorId??comment.ownerId,content:comment.content,postContent:comment.postContent};
+    return {type:"comment" as const,id:comment.id,postId:comment.postId,ownerId:comment.ownerId,postOwner:comment.postOwner,visibility:comment.visibility,actorType:comment.actorType,actorId:comment.actorId??comment.ownerId,content:comment.content,postContent:comment.postContent};
   }
   if(event.eventType==="story.published") {
     const story=db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId,content,audience,expires_at AS expiresAt FROM stories WHERE id=?")
