@@ -4,6 +4,7 @@ import { adjustRelationship } from "./relationships.js";
 import { storeMemory } from "./memory.js";
 import { canReadPost } from "./permissions.js";
 import { enqueueJob } from "./queue.js";
+import { isGodfatherCharacter,runGodfatherReply } from "./godfather.js";
 
 const activeReplies = new Set<string>();
 
@@ -185,9 +186,43 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
   if (!participant) return;
 
   const recent = db.prepare(
-    "SELECT id,sender_type AS senderType,content,shared_type AS sharedType,shared_id AS sharedId,created_at AS createdAt FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 16"
+    "SELECT id,sender_type AS senderType,sender_id AS senderId,content,shared_type AS sharedType,shared_id AS sharedId,created_at AS createdAt FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 16"
   ).all(conversationId) as SharedMessage[];
   if (!recent.length || recent[0].senderType !== "user") return;
+
+  if(isGodfatherCharacter(participant)){
+    try{
+      const reply=await runGodfatherReply({
+        conversationId,ownerId,characterId:participant.characterId,
+        latestUserMessage:recent[0].content,
+        history:recent.slice().reverse().map(item=>({senderType:item.senderType,senderId:item.senderId,content:item.content}))
+      });
+      const content=(reply??"The world is quiet. Tell me what you want to change.").trim().slice(0,1800);
+      if(!content)return;
+      const latest=db.prepare("SELECT id,sender_type AS senderType FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1")
+        .get(conversationId) as {id:string;senderType:string}|undefined;
+      if(!latest||latest.senderType!=="user"||latest.id!==recent[0].id)return;
+      const stamp=now(),messageId=newId();
+      db.transaction(()=>{
+        db.prepare("INSERT INTO messages (id,conversation_id,sender_type,sender_id,content,created_at) VALUES(?,?,'character',?,?,?)")
+          .run(messageId,conversationId,participant.characterId,content,stamp);
+        db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(stamp,conversationId);
+        db.prepare("INSERT INTO social_events (id,world_id,actor_type,actor_id,event_type,entity_id,visibility,metadata_json,created_at) VALUES(?,?,'character',?,'dm.received',?,'private','{}',?)")
+          .run(newId(),participant.worldId,participant.characterId,messageId,stamp);
+        if(participant.worldId)storeMemory({
+          characterId:participant.characterId,worldId:participant.worldId,
+          summary:"I spoke with the owner about the current state of the world: "+recent[0].content.slice(0,180)+" I replied: "+content.slice(0,180),
+          memoryType:"godfather_interaction",sourceType:"private_conversation",sourceId:messageId,
+          importance:.72,emotionalWeight:.3,privacyScope:"conversation",scopeId:conversationId
+        });
+      })();
+      return;
+    }catch(error){
+      const reason=error instanceof Error?error.message:"unknown Godfather error";
+      console.warn("[instachat] Godfather action failed: "+reason);
+      return;
+    }
+  }
 
   let worldContext = "";
   let memoryContext = "";
