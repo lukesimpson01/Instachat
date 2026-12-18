@@ -68,8 +68,8 @@ function getVisibleEvent(event:SocialEvent,worldOwnerId:string) {
 }
 
 function getAutonomy(worldId:string,characterId:string) {
-  db.prepare(\`INSERT OR IGNORE INTO character_autonomy
-    (world_id,character_id,updated_at) VALUES(?,?,?)\`).run(worldId,characterId,now());
+  db.prepare(`INSERT OR IGNORE INTO character_autonomy
+    (world_id,character_id,updated_at) VALUES(?,?,?)`).run(worldId,characterId,now());
   return db.prepare("SELECT * FROM character_autonomy WHERE world_id=? AND character_id=?")
     .get(worldId,characterId) as {
       sociability:number;initiative:number;posting_frequency:number;comment_frequency:number;

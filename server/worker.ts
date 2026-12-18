@@ -31,12 +31,12 @@ async function advanceWorldSimulation(worldId:string) {
 
 async function consolidateRecentMemories(worldId:string) {
   if(!worldId) return;
-  const duplicates=db.prepare(\`SELECT character_id AS characterId,summary,COUNT(*) AS count
+  const duplicates=db.prepare(`SELECT character_id AS characterId,summary,COUNT(*) AS count
     FROM character_memories WHERE world_id=? AND privacy_scope='world'
-    GROUP BY character_id,summary HAVING COUNT(*)>1 LIMIT 100\`).all(worldId) as Array<{characterId:string;summary:string}>;
-  const remove=db.prepare(\`DELETE FROM character_memories WHERE id IN (
+    GROUP BY character_id,summary HAVING COUNT(*)>1 LIMIT 100`).all(worldId) as Array<{characterId:string;summary:string}>;
+  const remove=db.prepare(`DELETE FROM character_memories WHERE id IN (
     SELECT id FROM character_memories WHERE character_id=? AND world_id=? AND summary=?
-    ORDER BY created_at ASC LIMIT -1 OFFSET 1)\`);
+    ORDER BY created_at ASC LIMIT -1 OFFSET 1)`);
   for(const row of duplicates) remove.run(row.characterId,worldId,row.summary);
 }
 
@@ -70,10 +70,10 @@ function discoverNewWork() {
   const bucket=Math.floor(Date.now()/60000);
   const worlds=db.prepare("SELECT id FROM worlds WHERE paused=0").all() as Array<{id:string}>;
   for(const world of worlds) enqueueJob("world_tick",{worldId:world.id},"world-tick:"+world.id+":"+bucket);
-  const groups=db.prepare(\`SELECT g.conversation_id AS conversationId FROM group_chat_settings g
+  const groups=db.prepare(`SELECT g.conversation_id AS conversationId FROM group_chat_settings g
     JOIN conversations c ON c.id=g.conversation_id
     WHERE g.autonomous=1 AND g.paused=0 AND g.next_run_at IS NOT NULL AND g.next_run_at<=?
-    AND c.updated_at>datetime('now','-6 hour') LIMIT 20\`).all(now()) as Array<{conversationId:string}>;
+    AND c.updated_at>datetime('now','-6 hour') LIMIT 20`).all(now()) as Array<{conversationId:string}>;
   for(const group of groups) enqueueJob("group_chat_burst",{conversationId:group.conversationId},"group-burst:"+group.conversationId+":"+bucket);
 }
 

@@ -92,10 +92,10 @@ async function createProactiveDM(input:{ownerId:string;worldId:string;character:
   ]);
   const text=response.content.trim().slice(0,1000);
   if(text.length<3) return false;
-  const existing=db.prepare(\`SELECT c.id FROM conversations c
+  const existing=db.prepare(`SELECT c.id FROM conversations c
     JOIN conversation_members u ON u.conversation_id=c.id AND u.actor_type='user' AND u.actor_id=?
     JOIN conversation_members ch ON ch.conversation_id=c.id AND ch.actor_type='character' AND ch.actor_id=?
-    WHERE c.world_id=? AND c.kind='direct' LIMIT 1\`).get(input.ownerId,input.character.id,input.worldId) as {id:string}|undefined;
+    WHERE c.world_id=? AND c.kind='direct' LIMIT 1`).get(input.ownerId,input.character.id,input.worldId) as {id:string}|undefined;
   const conversationId=existing?.id??newId();
   const unanswered=(db.prepare("SELECT sender_type AS senderType FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1").get(conversationId) as {senderType:string}|undefined);
   if(unanswered?.senderType==="character") return false;
@@ -134,14 +134,14 @@ export async function runAutonomousWorldTick(worldId:string) {
   const userSettingsRow=db.prepare("SELECT settings_json AS settings FROM user_simulation_settings WHERE user_id=?").get(world.ownerId) as {settings:string}|undefined;
   const userSettings=userSettingsRow?JSON.parse(userSettingsRow.settings) as {autonomyEnabled?:boolean;socialFrequency?:string;proactiveDMs?:boolean;proactiveDMFrequency?:string}:{};
   if(settings.autonomyEnabled===false||userSettings.autonomyEnabled===false) return {posts:0,messages:0};
-  const characters=db.prepare(\`SELECT c.id,c.name,c.username,c.bio,c.personality_json AS personality,
+  const characters=db.prepare(`SELECT c.id,c.name,c.username,c.bio,c.personality_json AS personality,
     COALESCE(a.sociability,50) AS sociability,COALESCE(a.initiative,45) AS initiative,
     COALESCE(a.posting_frequency,25) AS postingFrequency,COALESCE(a.messaging_frequency,30) AS messagingFrequency,
     a.preferred_topics_json AS preferredTopics,a.last_post_at AS lastPostAt,a.last_proactive_at AS lastProactiveAt,
     COALESCE(a.enabled,1) AS enabled,a.quiet_start AS quietStart,a.quiet_end AS quietEnd
     FROM world_characters wc JOIN characters c ON c.id=wc.character_id
     LEFT JOIN character_autonomy a ON a.world_id=wc.world_id AND a.character_id=c.id
-    WHERE wc.world_id=? ORDER BY COALESCE(a.initiative,45) DESC LIMIT 20\`)
+    WHERE wc.world_id=? ORDER BY COALESCE(a.initiative,45) DESC LIMIT 20`)
     .all(worldId) as Array<WorldCharacter&{quietStart:string|null;quietEnd:string|null}>;
   const globalFrequency=String(settings.socialFrequency??userSettings.socialFrequency??"balanced");
   let posts=0,messages=0;

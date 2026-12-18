@@ -31,20 +31,20 @@ export async function runGroupChatBurst(conversationId:string) {
   if(activeGroups.has(conversationId)) return;
   activeGroups.add(conversationId);
   try {
-    const settings=db.prepare(\`SELECT g.owner_id AS ownerId,g.context,g.autonomous,g.pace,g.max_messages_per_burst AS maxMessages,
+    const settings=db.prepare(`SELECT g.owner_id AS ownerId,g.context,g.autonomous,g.pace,g.max_messages_per_burst AS maxMessages,
       g.participation_mode AS participationMode,g.paused,c.world_id AS worldId
-      FROM group_chat_settings g JOIN conversations c ON c.id=g.conversation_id WHERE g.conversation_id=?\`)
+      FROM group_chat_settings g JOIN conversations c ON c.id=g.conversation_id WHERE g.conversation_id=?`)
       .get(conversationId) as {
         ownerId:string;context:string;autonomous:number;pace:string;maxMessages:number;
         participationMode:string;paused:number;worldId:string|null;
       }|undefined;
     if(!settings||settings.paused||!settings.autonomous||!settings.worldId) return;
-    const members=db.prepare(\`SELECT c.id,c.owner_id AS ownerId,c.name,c.username,c.bio,c.personality_json AS personality,
+    const members=db.prepare(`SELECT c.id,c.owner_id AS ownerId,c.name,c.username,c.bio,c.personality_json AS personality,
       COALESCE(a.sociability,50) AS sociability,COALESCE(a.initiative,45) AS initiative,
       (SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id=? AND m.sender_type='character' AND m.sender_id=c.id) AS lastSpoke
       FROM conversation_members cm JOIN characters c ON c.id=cm.actor_id
       LEFT JOIN character_autonomy a ON a.world_id=? AND a.character_id=c.id
-      WHERE cm.conversation_id=? AND cm.actor_type='character' AND c.owner_id=?\`)
+      WHERE cm.conversation_id=? AND cm.actor_type='character' AND c.owner_id=?`)
       .all(conversationId,settings.worldId,conversationId,settings.ownerId) as GroupCharacter[];
     if(members.length<2) return;
     const runId=newId(),stamp=now();

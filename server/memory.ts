@@ -24,10 +24,10 @@ export function storeMemory(input: MemoryInput) {
   const summary = input.summary.trim().slice(0,1000);
   if (!summary) return null;
   const id = newId();
-  db.prepare(\`INSERT INTO character_memories
+  db.prepare(`INSERT INTO character_memories
     (id,character_id,world_id,summary,source_type,source_id,importance,emotional_weight,created_at,
      memory_type,details,people_json,confidence,privacy_scope,scope_id)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)\`)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(id,input.characterId,input.worldId,summary,input.sourceType,input.sourceId,
       clamp(input.importance ?? .5),clamp(input.emotionalWeight ?? 0),now(),
       input.memoryType ?? "social_interaction",(input.details ?? "").slice(0,3000),
@@ -45,12 +45,12 @@ export function searchMemories(input: {
 }) {
   const terms=tokens(input.query);
   const limit=Math.min(20,Math.max(1,input.limit ?? 8));
-  const rows=db.prepare(\`SELECT id,summary,details,memory_type AS memoryType,source_type AS sourceType,
+  const rows=db.prepare(`SELECT id,summary,details,memory_type AS memoryType,source_type AS sourceType,
     source_id AS sourceId,importance,emotional_weight AS emotionalWeight,confidence,
     privacy_scope AS privacyScope,scope_id AS scopeId,created_at AS createdAt,last_referenced_at AS lastReferencedAt
     FROM character_memories WHERE character_id=? AND world_id=?
     AND (privacy_scope='world' OR (privacy_scope='conversation' AND scope_id=?))
-    ORDER BY importance DESC,emotional_weight DESC,created_at DESC LIMIT 120\`)
+    ORDER BY importance DESC,emotional_weight DESC,created_at DESC LIMIT 120`)
     .all(input.characterId,input.worldId,input.conversationId ?? "") as Array<Record<string,unknown>>;
   const nowMs=Date.now();
   const ranked=rows.map(row=>{

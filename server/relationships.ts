@@ -26,12 +26,12 @@ export function adjustRelationship(input:{
   const loyalty=clamp((previous?.loyalty??5)+(input.loyalty??0));
   const rivalry=clamp((previous?.rivalry??0)+(input.rivalry??0));
   const label=relationshipLabel(friendship,trust,rivalry);
-  db.prepare(\`INSERT INTO character_relationships
+  db.prepare(`INSERT INTO character_relationships
     (world_id,character_id,target_id,friendship,trust,respect,loyalty,rivalry,label,updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(world_id,character_id,target_id) DO UPDATE SET
     friendship=excluded.friendship,trust=excluded.trust,respect=excluded.respect,
-    loyalty=excluded.loyalty,rivalry=excluded.rivalry,label=excluded.label,updated_at=excluded.updated_at\`)
+    loyalty=excluded.loyalty,rivalry=excluded.rivalry,label=excluded.label,updated_at=excluded.updated_at`)
     .run(input.worldId,input.characterId,input.targetId,friendship,trust,respect,loyalty,rivalry,label,stamp);
   return {friendship,trust,respect,loyalty,rivalry,label};
 }

@@ -177,13 +177,13 @@ extendedRouter.post("/characters/:id/memories/search",(req,res)=>{
 
 extendedRouter.get("/group-chats",(req,res)=>{
   const userId=authenticatedId(req);
-  const rows=db.prepare(\`SELECT c.id,c.world_id AS worldId,c.title,c.updated_at AS updatedAt,
+  const rows=db.prepare(`SELECT c.id,c.world_id AS worldId,c.title,c.updated_at AS updatedAt,
     g.context,g.autonomous,g.pace,g.max_messages_per_burst AS maxMessages,g.participation_mode AS participationMode,g.paused,
     (SELECT COUNT(*) FROM conversation_members cm2 WHERE cm2.conversation_id=c.id AND cm2.actor_type='character') AS characterCount,
     (SELECT m.content FROM messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS lastMessage
     FROM conversations c JOIN group_chat_settings g ON g.conversation_id=c.id
     JOIN conversation_members cm ON cm.conversation_id=c.id AND cm.actor_type='user' AND cm.actor_id=?
-    WHERE c.kind='group' ORDER BY c.updated_at DESC\`).all(userId);
+    WHERE c.kind='group' ORDER BY c.updated_at DESC`).all(userId);
   res.json({groups:rows});
 });
 extendedRouter.post("/group-chats",(req,res)=>{
@@ -199,7 +199,7 @@ extendedRouter.post("/group-chats",(req,res)=>{
   const unique=[...new Set(parsed.data.characterIds)];
   if(unique.length<2) return res.status(400).json({error:"A group needs at least two different characters."});
   const placeholders=unique.map(()=>"?").join(",");
-  const chars=db.prepare(\`SELECT c.id FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? AND c.id IN (\${placeholders})\`).all(parsed.data.worldId,...unique) as Array<{id:string}>;
+  const chars=db.prepare(`SELECT c.id FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? AND c.id IN (\${placeholders})`).all(parsed.data.worldId,...unique) as Array<{id:string}>;
   if(chars.length!==unique.length) return res.status(400).json({error:"Every character must be a member of this world."});
   const id=newId(),stamp=now();
   db.transaction(()=>{
