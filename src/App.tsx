@@ -661,7 +661,7 @@ export default function App() {
       <p className="form-hint">Account switching keeps your saved sessions separate. Sign out to use another account on this browser.</p>
     </Modal>}
     {openedPostId && <PostDetailModal postId={openedPostId} onClose={closePostDetail} onShare={sharePost} notify={notify} />}
-    {openedProfileId && <ProfileDetailModal userId={openedProfileId} onClose={() => setOpenedProfileId(null)} onOpenPost={openPost} onMessage={startUserConversation} />}
+    {openedProfileId && <ProfileDetailModal userId={openedProfileId} onClose={() => setOpenedProfileId(null)} onOpenPost={id => { setOpenedProfileId(null); openPost(id); }} onMessage={startUserConversation} />}
     {shareTarget && <SharePostModal item={shareTarget} conversations={conversations} characters={characters}
       onClose={() => setShareTarget(null)} onSend={sendPostToRecipient} onCopyLink={() => copyPostLink(shareTarget)} />}
 
@@ -1194,9 +1194,9 @@ function PostDetailModal({postId,onClose,onShare,notify}:{
   const load=useCallback(async()=>{
     setLoading(true);
     try{const result=await api<{post:PostItem;comments:Comment[]}>("/posts/"+postId);setDetail(result);}
-    catch(err){notify(err instanceof Error?err.message:"This post is unavailable.");onClose();}
+    catch(err){notify(err instanceof Error?err.message:"This post is unavailable.");setDetail(null);}
     finally{setLoading(false);}
-  },[postId,notify,onClose]);
+  },[postId,notify]);
   useEffect(()=>{void load();},[load]);
   async function like() {
     if(!detail)return;
