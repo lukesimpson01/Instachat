@@ -581,6 +581,8 @@ export default function App() {
       if(id){setActiveConversation(id);setPage("messages");return;}
     }
     if(item.actorType==="user"&&typeof item.actorId==="string"){setOpenedProfileId(item.actorId);return;}
+    const linkedPostId=typeof item.postId==="string"?item.postId:null;
+    if(linkedPostId){openPost(linkedPostId);return;}
     if(id&&kind.includes("post")){openPost(id);return;}
     if(typeof item.worldId==="string"){setActiveWorldId(item.worldId);setPage("home");}
   }
@@ -1163,15 +1165,21 @@ function NotificationsPage({onOpen,notify}:{
 function ProfilePage({user,posts,onEdit,onOpenPost,onOpenList}:{
   user:User;posts:PostItem[];onEdit:()=>void;onOpenPost:(id:string)=>void;onOpenList:(kind:"followers"|"following")=>void;
 }) {
-  const own=posts.filter(item=>item.ownerId===user.id);
-  const [counts,setCounts]=useState({followerCount:0,followingCount:0,postCount:own.length});
+  const [profilePosts,setProfilePosts]=useState<PostItem[]>(posts.filter(item=>item.ownerId===user.id));
+  const [counts,setCounts]=useState({followerCount:0,followingCount:0,postCount:0});
+  const [loading,setLoading]=useState(true);
   useEffect(()=>{
     let alive=true;
-    void api<{user:{followerCount:number;followingCount:number;postCount:number}}>("/users/"+user.id)
-      .then(result=>{if(alive)setCounts({followerCount:result.user.followerCount??0,followingCount:result.user.followingCount??0,postCount:result.user.postCount??own.length});})
-      .catch(()=>undefined);
+    void api<{user:{followerCount:number;followingCount:number;postCount:number};posts:PostItem[]}>("/users/"+user.id)
+      .then(result=>{
+        if(!alive)return;
+        setCounts({followerCount:result.user.followerCount??0,followingCount:result.user.followingCount??0,postCount:result.user.postCount??result.posts.length});
+        setProfilePosts(result.posts);
+      })
+      .catch(()=>{if(alive)setProfilePosts(posts.filter(item=>item.ownerId===user.id));})
+      .finally(()=>{if(alive)setLoading(false);});
     return()=>{alive=false;};
-  },[user.id,own.length]);
+  },[user.id,posts]);
   return <div className="profile-page">
     <div className="profile-header"><Avatar src={user.avatar_url} name={user.display_name} size="xl"/>
       <div className="profile-main">
@@ -1184,8 +1192,11 @@ function ProfilePage({user,posts,onEdit,onOpenPost,onOpenList}:{
       </div>
     </div>
     <div className="profile-tabs"><span className="selected"><span className="profile-grid-icon">▦</span> POSTS</span><span>REPLIES</span></div>
-    {own.length===0?<div className="empty-state"><MessageSquareText size={25}/><h3>No posts yet</h3><p>Your posts will be collected here.</p></div>:
-      <div className="profile-post-grid">{own.map(item=><button className="profile-post-tile" key={item.id} onClick={()=>onOpenPost(item.id)}><span>{item.content}</span><small><Heart size={13}/>{item.likeCount}<MessageCircle size={13}/>{item.commentCount}</small></button>)}</div>}
+    {loading?<div className="post-detail-loading"><LoaderCircle size={20} className="spin"/> Loading your posts…</div>:
+      profilePosts.length===0?<div className="empty-state"><MessageSquareText size={25}/><h3>No posts yet</h3><p>Your posts will be collected here.</p></div>:
+      <div className="profile-post-grid">{profilePosts.map(item=><button className="profile-post-tile" key={item.id} onClick={()=>onOpenPost(item.id)}>
+        <span>{item.content}</span><small>{Boolean(item.hacked)&&<span className="hacked-badge">HACKED</span>}<Heart size={13}/>{item.likeCount}<MessageCircle size={13}/>{item.commentCount}</small>
+      </button>)}</div>}
   </div>;
 }
 
