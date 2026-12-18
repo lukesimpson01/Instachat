@@ -196,7 +196,7 @@ async function generateCharacterReply(conversationId: string, ownerId: string) {
     try{
       const reply=await runGodfatherReply({
         conversationId,ownerId,characterId:participant.characterId,
-        latestUserMessage:recent[0].content,
+        latestUserMessage:recent[0].content,latestMessageId:recent[0].id,
         history:recent.slice().reverse().map(item=>({senderType:item.senderType,senderId:item.senderId,content:item.content}))
       });
       const content=(reply??"The world is quiet. Tell me what you want to change.").trim().slice(0,1800);
