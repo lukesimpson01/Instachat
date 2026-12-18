@@ -266,7 +266,7 @@ extendedRouter.get("/conversations/:id/shared",(req,res)=>{
 extendedRouter.post("/conversations/:id/share-content",(req,res)=>{
   const userId=authenticatedId(req);
   if(!canAccessConversation(req.params.id,userId)) return res.status(404).json({error:"Conversation not found."});
-  const parsed=z.object({contentType:z.enum(["post","story","profile","world"]),contentId:z.string(),note:z.string().trim().max(1000).optional()}).safeParse(req.body);
+  const parsed=z.object({contentType:z.enum(["post","story","profile","world","character"]),contentId:z.string(),note:z.string().trim().max(1000).optional()}).safeParse(req.body);
   if(!parsed.success) return res.status(400).json({error:"Choose valid content to share."});
   let worldId:string|null=null,visibility="public";
   if(parsed.data.contentType==="post"){
@@ -281,6 +281,16 @@ extendedRouter.post("/conversations/:id/share-content",(req,res)=>{
     const item=db.prepare("SELECT id FROM worlds WHERE id=?").get(parsed.data.contentId) as {id:string}|undefined;
     if(!item||!world404(item.id,userId)) return res.status(404).json({error:"Content not found."});
     worldId=item.id;
+  } else if(parsed.data.contentType==="character"){
+    const item=db.prepare(`SELECT c.id,c.owner_id AS ownerId,
+      (SELECT wc.world_id FROM world_characters wc JOIN world_members wm ON wm.world_id=wc.world_id AND wm.user_id=? AND wm.status='active'
+       WHERE wc.character_id=c.id LIMIT 1) AS worldId
+      FROM characters c WHERE c.id=? AND (c.owner_id=? OR EXISTS(
+        SELECT 1 FROM world_characters wc JOIN world_members wm ON wm.world_id=wc.world_id
+        WHERE wc.character_id=c.id AND wm.user_id=? AND wm.status='active'))`)
+      .get(userId,parsed.data.contentId,userId,userId) as {id:string;ownerId:string;worldId:string|null}|undefined;
+    if(!item) return res.status(404).json({error:"Content not found."});
+    worldId=item.worldId;
   } else {
     const item=db.prepare("SELECT id FROM users WHERE id=?").get(parsed.data.contentId) as {id:string}|undefined;
     if(!item) return res.status(404).json({error:"Content not found."});
@@ -356,7 +366,7 @@ extendedRouter.post("/world-session/enter",(req,res)=>{
     .run(userId,parsed.data.worldId,stamp,stamp);
   const godfather=ensureGodfatherForWorld(userId,parsed.data.worldId);
   const conversationId=sendGodfatherIntro(userId,parsed.data.worldId,godfather);
-  const world=db.prepare("SELECT id,name,description,day_number AS dayNumber,current_date AS currentDate,current_time AS currentTime,paused FROM worlds WHERE id=?").get(parsed.data.worldId);
+  const world=db.prepare("SELECT id,name,description,day_number AS dayNumber,"current_date" AS currentDate,"current_time" AS currentTime,paused FROM worlds WHERE id=?").get(parsed.data.worldId);
   const characters=db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? ORDER BY c.name")
     .all(parsed.data.worldId);
   res.json({session:{worldId:parsed.data.worldId,enteredAt:stamp,lastSavedAt:null},world,characters,godfather:{id:godfather.id,username:godfather.username,conversationId},previousSave});
