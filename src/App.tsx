@@ -1234,6 +1234,93 @@ function FollowerListModal({userId,kind,onClose,onOpenProfile,onFollow}:{
   </Modal>;
 }
 
+function PostAnalyticsModal({postId,tab,onTab,onClose}:{
+  postId:string;tab:"likes"|"views";onTab:(tab:"likes"|"views")=>void;onClose:()=>void;
+}) {
+  const [rows,setRows]=useState<Array<Record<string,unknown>>>([]);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    let alive=true;setLoading(true);
+    void api<{likes?:Array<Record<string,unknown>>;views?:Array<Record<string,unknown>>}>("/posts/"+postId+"/"+tab)
+      .then(result=>{if(alive)setRows(tab==="likes"?(result.likes??[]):(result.views??[]));})
+      .catch(()=>{if(alive)setRows([]);})
+      .finally(()=>{if(alive)setLoading(false);});
+    return()=>{alive=false;};
+  },[postId,tab]);
+  return <Modal title="Post insights" onClose={onClose}>
+    <div className="analytics-modal">
+      <div className="analytics-tabs"><button className={tab==="likes"?"active":""} onClick={()=>onTab("likes")}>Likes</button><button className={tab==="views"?"active":""} onClick={()=>onTab("views")}>Viewed by</button></div>
+      {loading?<div className="post-detail-loading"><LoaderCircle size={20} className="spin"/> Loading activity…</div>:
+        rows.length?<div className="analytics-people">{rows.map((person,index)=><div className="analytics-person" key={String(person.actorType??person.viewerType)+":"+String(person.id)+":"+index}>
+          <Avatar name={String(person.displayName||person.username||"Account")} src={person.avatarUrl?String(person.avatarUrl):null} size="sm"/>
+          <span><strong>@{String(person.username??"unknown")}</strong><small>{String(person.displayName??"")}{person.role==="main"?" · Main character":person.role==="stranger"?" · Stranger":""}</small></span>
+          <small className="analytics-person-kind">{person.actorType==="character"||person.viewerType==="character"?"Character":"Account"}</small>
+        </div>)}</div>:<div className="empty-state"><Eye size={23}/><h3>No {tab==="likes"?"likes":"views"} yet</h3><p>When someone interacts with this post, they will appear here.</p></div>}
+    </div>
+  </Modal>;
+}
+
+function StoryAnalyticsModal({storyId,onClose}: {storyId:string;onClose:()=>void}) {
+  const [data,setData]=useState<{views:Array<Record<string,unknown>>;reactions:Array<Record<string,unknown>>}|null>(null);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    let alive=true;
+    void api<{views:Array<Record<string,unknown>>;reactions:Array<Record<string,unknown>>}>("/stories/"+storyId+"/analytics")
+      .then(result=>{if(alive)setData(result);})
+      .catch(()=>{if(alive)setData({views:[],reactions:[]});})
+      .finally(()=>{if(alive)setLoading(false);});
+    return()=>{alive=false;};
+  },[storyId]);
+  return <Modal title="Story insights" onClose={onClose}>
+    {loading?<div className="post-detail-loading"><LoaderCircle size={20} className="spin"/> Loading story insights…</div>:<div className="analytics-modal">
+      <div className="analytics-summary-row"><div><strong>{data?.views.length??0}</strong><small>Views</small></div><div><strong>{data?.reactions.length??0}</strong><small>Reactions</small></div></div>
+      <h3>Viewers</h3>
+      {data?.views.length?data.views.map((person,index)=><div className="analytics-person" key={String(person.viewerType)+":"+String(person.id)+":"+index}>
+        <Avatar name={String(person.displayName||person.username||"Account")} src={person.avatarUrl?String(person.avatarUrl):null} size="sm"/>
+        <span><strong>@{String(person.username??"unknown")}</strong><small>{String(person.displayName??"")}{person.role==="main"?" · Main character":person.role==="stranger"?" · Stranger":""}</small></span>
+      </div>):<p className="muted small">No viewers recorded yet.</p>}
+      <h3>Reactions</h3>
+      {data?.reactions.length?data.reactions.map((item,index)=><div className="analytics-person" key={String(item.username)+":"+index}>
+        <span className="notification-avatar"><Heart size={16}/></span><span><strong>@{String(item.username??"unknown")} · {String(item.reaction)}</strong><small>{String(item.displayName??"")}</small></span>
+      </div>):<p className="muted small">No reactions yet.</p>}
+    </div>}
+  </Modal>;
+}
+
+function ProfileInsightsModal({userId,onClose}:{userId:string;onClose:()=>void}) {
+  const [data,setData]=useState<{summary:Record<string,number>;posts:Array<Record<string,unknown>>;stories:Array<Record<string,unknown>>}|null>(null);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    let alive=true;
+    void api<{summary:Record<string,number>;posts:Array<Record<string,unknown>>;stories:Array<Record<string,unknown>>}>("/users/"+userId+"/insights")
+      .then(result=>{if(alive)setData(result);})
+      .catch(()=>{if(alive)setData(null);})
+      .finally(()=>{if(alive)setLoading(false);});
+    return()=>{alive=false;};
+  },[userId]);
+  return <Modal title="Your insights" onClose={onClose}>
+    {loading?<div className="post-detail-loading"><LoaderCircle size={20} className="spin"/> Preparing analytics…</div>:!data?<p className="muted small">Insights are unavailable.</p>:<div className="analytics-modal">
+      <div className="analytics-summary-grid">
+        <div><strong>{data.summary.posts??0}</strong><small>Posts</small></div>
+        <div><strong>{data.summary.likes??0}</strong><small>Likes</small></div>
+        <div><strong>{data.summary.comments??0}</strong><small>Comments</small></div>
+        <div><strong>{data.summary.postViews??0}</strong><small>Post views</small></div>
+        <div><strong>{data.summary.profileVisits??0}</strong><small>Profile visits</small></div>
+      </div>
+      <h3>Post performance</h3>
+      {data.posts.length?data.posts.slice(0,12).map(item=><div className="insight-list-row" key={String(item.id)}>
+        <span>{String(item.content??"").slice(0,88)||"Image post"}</span>
+        <small><Heart size={13}/>{String(item.likes??0)} <MessageCircle size={13}/>{String(item.comments??0)} <Eye size={13}/>{String(item.views??0)}</small>
+      </div>):<p className="muted small">No posts to analyse yet.</p>}
+      <h3>Story performance</h3>
+      {data.stories.length?data.stories.slice(0,12).map(item=><div className="insight-list-row" key={String(item.id)}>
+        <span>{String(item.content??"").slice(0,88)}</span><small><Eye size={13}/>{String(item.views??0)} <Heart size={13}/>{String(item.reactions??0)}</small>
+      </div>):<p className="muted small">No stories to analyse yet.</p>}
+      <p className="analytics-disclaimer">Analytics reflect activity recorded by InstaChat, including simulated character activity in your active worlds.</p>
+    </div>}
+  </Modal>;
+}
+
 function SettingsPage({ providers, catalog, usage, onSaved, onDeleted }: {
   providers: Provider[]; catalog: ProviderOption[]; usage: Array<Record<string, unknown>>;
   onSaved: () => Promise<void>; onDeleted: () => Promise<void>;
