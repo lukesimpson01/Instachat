@@ -6,7 +6,7 @@ import { adjustRelationship } from "./relationships.js";
 import { awardExperience } from "./progression.js";
 import { enqueueJob } from "./queue.js";
 import { searchMemories,buildMemoryContext } from "./memory.js";
-import { readCharacterSoul,ensureCharacterSoul } from "./souls.js";
+import { readCharacterSoul,ensureCharacterSoul,promoteCharacter } from "./souls.js";
 import { researchText,knowledgeContext } from "./knowledge.js";
 
 const DecisionSchema=z.object({
@@ -59,11 +59,11 @@ function getVisibleEvent(event:SocialEvent,worldOwnerId:string) {
     return {type:"post" as const,id:post.id,ownerId:post.ownerId,content:post.content,mediaUrl:post.mediaUrl,imagePrompt:post.imagePrompt,visibility:post.visibility,actorType:post.actorType,actorId:post.actorId??post.ownerId,viral};
   }
   if(event.eventType==="comment.created") {
-    const comment=db.prepare("SELECT c.id,c.post_id AS postId,c.owner_id AS ownerId,c.actor_type AS actorType,c.actor_id AS actorId,c.content,p.content AS postContent,p.owner_id AS postOwner,p.visibility FROM comments c JOIN posts p ON p.id=c.post_id WHERE c.id=?")
-      .get(event.entityId) as {id:string;postId:string;ownerId:string;actorType:string;actorId:string|null;content:string;postContent:string;postOwner:string;visibility:string}|undefined;
+    const comment=db.prepare("SELECT c.id,c.post_id AS postId,c.owner_id AS ownerId,c.parent_id AS parentId,c.actor_type AS actorType,c.actor_id AS actorId,c.content,p.content AS postContent,p.owner_id AS postOwner,p.actor_type AS postActorType,p.actor_id AS postActorId,p.visibility,pc.actor_type AS parentActorType,pc.actor_id AS parentActorId FROM comments c JOIN posts p ON p.id=c.post_id LEFT JOIN comments pc ON pc.id=c.parent_id WHERE c.id=?")
+      .get(event.entityId) as {id:string;postId:string;ownerId:string;parentId:string|null;actorType:string;actorId:string|null;content:string;postContent:string;postOwner:string;postActorType:string;postActorId:string|null;visibility:string;parentActorType:string|null;parentActorId:string|null}|undefined;
     if(!comment||comment.visibility==="private") return null;
     if(comment.visibility==="followers"&&!db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(worldOwnerId,comment.postOwner)) return null;
-    return {type:"comment" as const,id:comment.id,postId:comment.postId,ownerId:comment.ownerId,postOwner:comment.postOwner,visibility:comment.visibility,actorType:comment.actorType,actorId:comment.actorId??comment.ownerId,content:comment.content,postContent:comment.postContent};
+    return {type:"comment" as const,id:comment.id,postId:comment.postId,ownerId:comment.ownerId,postOwner:comment.postOwner,parentId:comment.parentId,parentActorType:comment.parentActorType,parentActorId:comment.parentActorId,postActorType:comment.postActorType,postActorId:comment.postActorId,visibility:comment.visibility,actorType:comment.actorType,actorId:comment.actorId??comment.ownerId,content:comment.content,postContent:comment.postContent};
   }
   if(event.eventType==="story.published") {
     const story=db.prepare("SELECT id,owner_id AS ownerId,world_id AS worldId,content,audience,expires_at AS expiresAt FROM stories WHERE id=?")
@@ -259,7 +259,25 @@ export async function processSocialEvent(eventId:string) {
     db.prepare("UPDATE social_events SET processing_status='blocked',processed_at=? WHERE id=?").run(now(),event.id);
     return;
   }
-  if(event.actorType==="user") await researchText(world.ownerId,visible.content);
+  if(event.actorType==="user") {
+    await researchText(world.ownerId,visible.content);
+    const implicated=new Set<string>();
+    if(visible.type==="comment"){
+      if(visible.postActorType==="character"&&visible.postActorId)implicated.add(visible.postActorId);
+      if(visible.parentActorType==="character"&&visible.parentActorId)implicated.add(visible.parentActorId);
+    }
+    const handles=[...visible.content.matchAll(/@([A-Za-z0-9_.]{2,30})/g)].map(match=>match[1].toLowerCase());
+    for(const handle of handles){
+      const match=db.prepare("SELECT c.id FROM characters c JOIN world_characters wc ON wc.character_id=c.id WHERE wc.world_id=? AND lower(c.username)=lower(?)")
+        .get(event.worldId,handle) as {id:string}|undefined;
+      if(match)implicated.add(match.id);
+    }
+    for(const characterId of implicated){
+      promoteCharacter(event.worldId,characterId,world.ownerId,"was directly engaged by the user in a public conversation");
+      db.prepare("INSERT INTO profile_views (target_user_id,world_id,viewer_type,viewer_id,first_viewed_at,last_viewed_at) VALUES(?,?,'character',?,?,?) ON CONFLICT(target_user_id,world_id,viewer_type,viewer_id) DO UPDATE SET last_viewed_at=excluded.last_viewed_at")
+        .run(world.ownerId,event.worldId,characterId,now(),now());
+    }
+  }
   const characters=db.prepare(`SELECT c.id,w.owner_id AS ownerId,wc.world_id AS worldId,wc.role,c.name,c.username,c.bio,
     c.personality_json AS personality,a.preferred_topics_json AS autonomy,
     COALESCE(a.sociability,50) AS sociability,r.friendship AS relationship,
