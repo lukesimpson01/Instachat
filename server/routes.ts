@@ -16,14 +16,14 @@ import { isWorldMember, canReadPost } from "./permissions.js";
 export const router = Router();
 
 function getWorldProfile(worldId: string, userId: string) {
-  let profile = db.prepare("SELECT user_id AS id,username,display_name,age,bio,avatar_url FROM world_profiles WHERE world_id=? AND user_id=?")
-    .get(worldId,userId) as {id:string;username:string;display_name:string;age:number|null;bio:string;avatar_url:string|null}|undefined;
+  let profile = db.prepare("SELECT user_id AS id,username,display_name,bio,avatar_url FROM world_profiles WHERE world_id=? AND user_id=?")
+    .get(worldId,userId) as {id:string;username:string;display_name:string;bio:string;avatar_url:string|null}|undefined;
   if (!profile) {
     const account = userFromRequest(userId);
     if (!account) throw new Error("Local profile not found.");
     db.prepare("INSERT OR IGNORE INTO world_profiles (world_id,user_id,username,display_name,bio,avatar_url,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)")
       .run(worldId,userId,account.username,account.display_name,account.bio,account.avatar_url,now(),now());
-    profile = db.prepare("SELECT user_id AS id,username,display_name,age,bio,avatar_url FROM world_profiles WHERE world_id=? AND user_id=?")
+    profile = db.prepare("SELECT user_id AS id,username,display_name,bio,avatar_url FROM world_profiles WHERE world_id=? AND user_id=?")
       .get(worldId,userId) as typeof profile;
   }
   return profile;
@@ -351,7 +351,7 @@ router.get("/stories/:id/analytics",(req,res)=>{
 router.get("/world-profiles", (req,res) => {
   const userId=authenticatedId(req);
   const profiles=db.prepare(`
-    SELECT p.world_id AS worldId,w.name AS worldName,p.username,p.display_name AS displayName,p.age,p.bio,
+    SELECT p.world_id AS worldId,w.name AS worldName,p.username,p.display_name AS displayName,p.bio,
       p.avatar_url AS avatarUrl,p.updated_at AS updatedAt
     FROM world_profiles p JOIN worlds w ON w.id=p.world_id
     WHERE p.user_id=? ORDER BY p.updated_at DESC,w.name COLLATE NOCASE
@@ -371,15 +371,14 @@ router.patch("/worlds/:id/profile", (req,res) => {
   const parsed=z.object({
     username:z.string().trim().min(3).max(24).regex(/^[a-zA-Z0-9_.]+$/),
     displayName:z.string().trim().min(1).max(60),
-    age:z.number().int().min(13).max(120),
     bio:z.string().max(160).optional(),
     avatarUrl:z.string().url().max(1000).optional().nullable()
   }).safeParse(req.body);
   if(!parsed.success) return res.status(400).json({error:"Use a 3–24 character username, a name, and a bio up to 160 characters."});
   try {
     getWorldProfile(req.params.id,userId);
-    db.prepare("UPDATE world_profiles SET username=?,display_name=?,age=?,bio=?,avatar_url=?,updated_at=? WHERE world_id=? AND user_id=?")
-      .run(parsed.data.username.toLowerCase(),parsed.data.displayName,parsed.data.age,parsed.data.bio??"",parsed.data.avatarUrl??null,now(),req.params.id,userId);
+    db.prepare("UPDATE world_profiles SET username=?,display_name=?,bio=?,avatar_url=?,updated_at=? WHERE world_id=? AND user_id=?")
+      .run(parsed.data.username.toLowerCase(),parsed.data.displayName,parsed.data.bio??"",parsed.data.avatarUrl??null,now(),req.params.id,userId);
     return res.json({profile:getWorldProfile(req.params.id,userId)});
   } catch(error) {
     if(error instanceof Error && error.message.includes("UNIQUE")) return res.status(409).json({error:"That username is already used in this world."});
@@ -406,14 +405,12 @@ router.post("/worlds", (req, res) => {
     requestedCharacterNames: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
     playerPersona: z.object({
       name: z.string().max(80).optional(),
-      age: z.number().int().min(13).max(120).optional(),
       personality: z.string().max(500).optional(),
       interests: z.array(z.string().max(80)).max(12).optional()
     }).optional(),
     profile: z.object({
       username: z.string().trim().min(3).max(24).regex(/^[a-zA-Z0-9_.]+$/),
       displayName: z.string().trim().min(1).max(60),
-      age: z.number().int().min(13).max(120),
       bio: z.string().max(160).optional(),
       avatarUrl: z.string().url().max(1000).optional().nullable()
     })
@@ -431,8 +428,8 @@ router.post("/worlds", (req, res) => {
     .run(id, userId, parsed.data.name, parsed.data.description, JSON.stringify(scenario), stamp.slice(0, 10), stamp.slice(11, 16), 1, 0, 1, stamp, stamp);
   db.prepare("INSERT INTO world_members (world_id,user_id,role,status,joined_at) VALUES(?,?,'owner','active',?)").run(id,userId,stamp);
   const worldProfile = parsed.data.profile;
-  db.prepare("INSERT INTO world_profiles (world_id,user_id,username,display_name,age,bio,avatar_url,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)")
-    .run(id,userId,worldProfile.username.toLowerCase(),worldProfile.displayName,worldProfile.age,worldProfile.bio??"",worldProfile.avatarUrl??null,stamp,stamp);
+  db.prepare("INSERT INTO world_profiles (world_id,user_id,username,display_name,bio,avatar_url,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)")
+    .run(id,userId,worldProfile.username.toLowerCase(),worldProfile.displayName,worldProfile.bio??"",worldProfile.avatarUrl??null,stamp,stamp);
   db.prepare("INSERT INTO world_settings (world_id,settings_json,updated_at) VALUES(?,?,?)").run(id,JSON.stringify({autonomyEnabled:true,socialFrequency:"balanced",proactiveDMs:true,groupChatsEnabled:true,clockEnabled:true,realMinutesPerGameHour:60}),stamp);
   const job = createGenerationJob(userId, id);
   res.status(201).json({ worldId: id, generation: job, profile: getWorldProfile(id,userId) });
