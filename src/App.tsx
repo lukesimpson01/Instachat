@@ -667,6 +667,8 @@ export default function App() {
     </aside>
 
     <main className={"page-area page-" + page}>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={page} className="page-transition-shell" initial={{opacity:0,y:7}} animate={{opacity:1,y:0}} exit={{opacity:0,y:-5}} transition={{duration:.17,ease:[.2,.7,.2,1]}}>
       {page === "home" && <HomePage user={user} posts={posts} stories={stories} feedTab={feedTab} setFeedTab={setFeedTab}
         composer={composer} setComposer={setComposer} publishPost={publishPost} toggleLike={toggleLike} toggleSave={toggleSave} repostPost={repostPost} sharePost={sharePost}
         openComments={openComments} commenting={commenting} comments={comments} commentDraft={commentDraft}
@@ -700,6 +702,8 @@ export default function App() {
           const p = await api<{ providers: Provider[] }>("/settings/ai/providers"); setProviders(p.providers); notify("Provider removed.");
         }} />}
       {page === "world" && <WorldsPage worlds={worlds} onCreate={() => setShowCreateWorld(true)} onOpen={w => { setWorldDetail(w); setActiveWorldId(w.id); setPage("home"); }} onResume={loadJob} onRefresh={loadSocial} job={job} jobWorld={jobWorld} onRetry={() => undefined} onOpenSettings={() => setPage("settings")} worldDetail={worldDetail} updateClock={updateWorldClock} />}
+        </motion.div>
+      </AnimatePresence>
     </main>
 
     {!["messages","settings","groups","simulation","activities","investigations"].includes(page) && <ContextColumn user={user} worlds={worlds} characters={characters} activeWorldId={activeWorldId}
@@ -1574,7 +1578,10 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
 function StoryViewer({ story, onClose, onPrevious, onNext, onReact }: {
   story:Story;onClose:()=>void;onPrevious:()=>void;onNext:()=>void;onReact:(reaction:string)=>void;
 }) {
+  const advanceRef=useRef(onNext);
+  useEffect(()=>{advanceRef.current=onNext;},[onNext]);
   useEffect(()=>{void post("/stories/"+story.id+"/view",{}).catch(()=>undefined);},[story.id]);
+  useEffect(()=>{const timer=window.setTimeout(()=>advanceRef.current(),5000);return()=>window.clearTimeout(timer);},[story.id]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); if (e.key === "ArrowLeft") onPrevious(); if (e.key === "ArrowRight") onNext(); };
     window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
