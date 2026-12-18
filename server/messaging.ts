@@ -9,7 +9,7 @@ import { isGodfatherCharacter,runGodfatherReply } from "./godfather.js";
 const activeReplies = new Set<string>();
 
 type SharedMessage = {
-  id:string;senderType:string;content:string;createdAt:string;
+  id:string;senderType:string;senderId:string;content:string;createdAt:string;
   sharedType:string|null;sharedId:string|null;
 };
 type PostRow = {
