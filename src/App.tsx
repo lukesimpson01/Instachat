@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Camera, House, Search, Compass, Globe2, MessagesSquare, Bell, Plus,
   UserRound, Menu, Heart, MessageCircle, Repeat2, Send, Bookmark,
-  X, ArrowLeft, ArrowRight, Sparkles,
+  X, ArrowLeft, ArrowRight, Sparkles, ImagePlus, Image, Eye, BarChart3,
   Clock3, Pause, Play, RefreshCw, Check, Circle, Settings as SettingsIcon,
   Users, MessageSquareText, ShieldCheck, KeyRound, LogOut, PlusCircle,
   LoaderCircle, ArrowUpRight, SlidersHorizontal, CheckCircle2, AlertCircle
@@ -15,7 +15,7 @@ type User = { id: string; username: string; display_name: string; bio: string; a
 type PostItem = {
   id: string; ownerId: string; worldId: string | null; content: string; createdAt: string;
   username: string; displayName: string; avatarUrl: string | null;
-  likeCount: number; commentCount: number; liked: number; saved: number; hacked?: number | boolean;
+  likeCount: number; commentCount: number; liked: number; saved: number; hacked?: number | boolean; mediaUrl?:string|null; imagePrompt?:string|null; mediaKind?:string|null;
 };
 type Story = { id: string; ownerId?:string; content: string; background: string; username: string; displayName: string; avatarUrl: string | null; createdAt: string };
 type World = { id: string; name: string; description: string; dayNumber: number; currentDate: string; currentTime: string; paused: number; characterCount: number };
@@ -502,7 +502,8 @@ export default function App() {
     try {
       await post("/characters", {
         name: String(form.get("name") || ""), username: String(form.get("username") || ""),
-        bio: String(form.get("bio") || ""), personality: String(form.get("personality") || "")
+        bio: String(form.get("bio") || ""), personality: String(form.get("personality") || ""),
+        socialLinks:{instagram:String(form.get("instagram")||""),tiktok:String(form.get("tiktok")||"")}
       });
       setShowCharacterForm(false); await loadSocial(); notify("Character saved to your library.");
     } catch (err) { notify(err instanceof Error ? err.message : "Could not save character."); }
@@ -723,6 +724,8 @@ export default function App() {
         <label>Username<input name="username" required maxLength={30} pattern="[A-Za-z0-9_.]+" placeholder="character_name" /></label>
         <label>Bio<input name="bio" maxLength={280} /></label>
         <label>Personality<textarea name="personality" rows={4} maxLength={1800} placeholder="Traits, motivations, communication style and background..." /></label>
+        <div className="form-row"><label>Public Instagram URL<input name="instagram" type="url" maxLength={500} placeholder="https://www.instagram.com/username/"/></label><label>Public TikTok URL<input name="tiktok" type="url" maxLength={500} placeholder="https://www.tiktok.com/@username"/></label></div>
+        <p className="form-hint">Public profile links help the hidden research system understand public references. Never add passwords or private account data.</p>
         <button className="primary-button full-width">Save to library</button>
       </form>
     </Modal>}
