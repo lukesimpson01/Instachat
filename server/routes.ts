@@ -463,7 +463,12 @@ router.get("/notifications", (req, res) => {
       CASE WHEN n.actor_type='user' THEN u.username ELSE ch.username END AS username,
       CASE WHEN n.actor_type='user' THEN u.display_name ELSE ch.name END AS displayName,
       CASE WHEN n.actor_type='user' THEN u.avatar_url ELSE ch.avatar_url END AS avatarUrl,
-      (SELECT m.conversation_id FROM messages m WHERE m.id=n.entity_id LIMIT 1) AS conversationId
+      (SELECT m.conversation_id FROM messages m WHERE m.id=n.entity_id LIMIT 1) AS conversationId,
+      CASE
+        WHEN n.kind='post_comment' THEN (SELECT c.post_id FROM comments c WHERE c.id=n.entity_id LIMIT 1)
+        WHEN n.kind='post_like' THEN n.entity_id
+        ELSE NULL
+      END AS postId
     FROM notifications n
     LEFT JOIN users u ON n.actor_type='user' AND u.id=n.actor_id
     LEFT JOIN characters ch ON n.actor_type='character' AND ch.id=n.actor_id
