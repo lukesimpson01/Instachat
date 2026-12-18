@@ -9,6 +9,7 @@ import { boundedText } from "./logic.js";
 import { enqueueCharacterReply } from "./messaging.js";
 import { enqueueJob } from "./queue.js";
 import { promoteCharacter,ensureCharacterSoul } from "./souls.js";
+import { researchCharacterLinks } from "./knowledge.js";
 import { isWorldMember, canReadPost } from "./permissions.js";
 
 
@@ -391,12 +392,12 @@ router.get("/generation/:jobId/events", (req, res) => {
 
 router.get("/characters", (req, res) => {
   const userId = authenticatedId(req);
-  const characters = db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl,c.kind,c.personality_json AS personality,c.created_at AS createdAt,(SELECT COUNT(*) FROM world_characters wc WHERE wc.character_id=c.id) AS worldCount FROM characters c WHERE c.owner_id=? ORDER BY c.created_at DESC")
+  const characters = db.prepare("SELECT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl,c.kind,c.personality_json AS personality,c.social_links_json AS socialLinks,c.created_at AS createdAt,(SELECT COUNT(*) FROM world_characters wc WHERE wc.character_id=c.id) AS worldCount FROM characters c WHERE c.owner_id=? ORDER BY c.created_at DESC")
     .all(userId) as Array<{
       id: string; name: string; username: string; bio: string; avatarUrl: string | null;
-      kind: string; personality: string; createdAt: string; worldCount: number;
+      kind: string; personality: string; socialLinks:string; createdAt: string; worldCount: number;
     }>;
-  res.json({ characters: characters.map(item => ({ ...item, personality: JSON.parse(item.personality) as unknown })) });
+  res.json({ characters: characters.map(item => ({ ...item, personality: JSON.parse(item.personality) as unknown, socialLinks:JSON.parse(item.socialLinks||"{}") as unknown })) });
 });
 
 router.post("/characters", (req, res) => {
@@ -406,14 +407,17 @@ router.post("/characters", (req, res) => {
     username: z.string().trim().min(2).max(30).regex(/^[a-zA-Z0-9_.]+$/),
     bio: z.string().max(280).default(""),
     personality: z.string().max(1800).default(""),
+    socialLinks:z.object({instagram:z.string().url().max(500).optional().or(z.literal("")),tiktok:z.string().url().max(500).optional().or(z.literal(""))}).optional().default({}),
     avatarUrl: z.string().url().max(1000).optional()
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Check the character name, username and profile details." });
   const id = newId();
   const stamp = now();
-  db.prepare("INSERT INTO characters (id,owner_id,name,username,bio,avatar_url,kind,personality_json,created_at,updated_at) VALUES(?,?,?,?,?,?,'original',?,?,?)")
-    .run(id, userId, parsed.data.name, parsed.data.username, parsed.data.bio, parsed.data.avatarUrl ?? null, JSON.stringify({ description: parsed.data.personality, traits: [] }), stamp, stamp);
-  res.status(201).json({ id });
+  const socialLinks=Object.fromEntries(Object.entries(parsed.data.socialLinks??{}).filter(([,url])=>typeof url==="string"&&url.trim()));
+  db.prepare("INSERT INTO characters (id,owner_id,name,username,bio,avatar_url,kind,personality_json,social_links_json,created_at,updated_at) VALUES(?,?,?,?,?,?,'original',?,?,?,?)")
+    .run(id, userId, parsed.data.name, parsed.data.username, parsed.data.bio, parsed.data.avatarUrl ?? null, JSON.stringify({ description: parsed.data.personality, traits: [] }), JSON.stringify(socialLinks),stamp, stamp);
+  void researchCharacterLinks(userId,socialLinks as Record<string,string>);
+  res.status(201).json({ id,socialLinks });
 });
 
 router.post("/worlds/:worldId/characters", (req, res) => {
@@ -423,8 +427,12 @@ router.post("/worlds/:worldId/characters", (req, res) => {
   const world = db.prepare("SELECT id FROM worlds WHERE id=? AND owner_id=?").get(req.params.worldId, userId);
   const character = db.prepare("SELECT id FROM characters WHERE id=? AND owner_id=?").get(characterId.data, userId);
   if (!world || !character) return res.status(404).json({ error: "World or character not found." });
-  db.prepare("INSERT OR IGNORE INTO world_characters (world_id,character_id,role,local_context_json,joined_at) VALUES(?,?,'member','{}',?)")
-    .run(req.params.worldId, characterId.data, now());
+  const stamp=now();
+  db.prepare("INSERT OR IGNORE INTO world_characters (world_id,character_id,role,local_context_json,joined_at) VALUES(?,?,'main','{}',?)")
+    .run(req.params.worldId, characterId.data, stamp);
+  ensureCharacterSoul(req.params.worldId,characterId.data,userId);
+  db.prepare("INSERT INTO profile_views (target_user_id,world_id,viewer_type,viewer_id,first_viewed_at,last_viewed_at) VALUES(?,?,'character',?,?,?) ON CONFLICT(target_user_id,world_id,viewer_type,viewer_id) DO UPDATE SET last_viewed_at=excluded.last_viewed_at")
+    .run(userId,req.params.worldId,characterId.data,stamp,stamp);
   res.json({ added: true });
 });
 
