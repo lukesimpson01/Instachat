@@ -1394,11 +1394,11 @@ function StoryAnalyticsModal({storyId,onClose}: {storyId:string;onClose:()=>void
 }
 
 function ProfileInsightsModal({userId,onClose}:{userId:string;onClose:()=>void}) {
-  const [data,setData]=useState<{summary:Record<string,number>;posts:Array<Record<string,unknown>>;stories:Array<Record<string,unknown>>}|null>(null);
+  const [data,setData]=useState<{summary:Record<string,number>;posts:Array<Record<string,unknown>>;stories:Array<Record<string,unknown>>;profileVisitors:Array<Record<string,unknown>>}|null>(null);
   const [loading,setLoading]=useState(true);
   useEffect(()=>{
     let alive=true;
-    void api<{summary:Record<string,number>;posts:Array<Record<string,unknown>>;stories:Array<Record<string,unknown>>}>("/users/"+userId+"/insights")
+    void api<{summary:Record<string,number>;posts:Array<Record<string,unknown>>;stories:Array<Record<string,unknown>>;profileVisitors:Array<Record<string,unknown>>}>("/users/"+userId+"/insights")
       .then(result=>{if(alive)setData(result);})
       .catch(()=>{if(alive)setData(null);})
       .finally(()=>{if(alive)setLoading(false);});
@@ -1413,6 +1413,12 @@ function ProfileInsightsModal({userId,onClose}:{userId:string;onClose:()=>void})
         <div><strong>{data.summary.postViews??0}</strong><small>Post views</small></div>
         <div><strong>{data.summary.profileVisits??0}</strong><small>Profile visits</small></div>
       </div>
+      <h3>Profile visitors</h3>
+      {data.profileVisitors?.length?data.profileVisitors.slice(0,30).map((person,index)=><div className="analytics-person" key={String(person.viewerType)+":"+String(person.id)+":"+index}>
+        <Avatar name={String(person.displayName??person.username??"Account")} src={person.avatarUrl?String(person.avatarUrl):null} size="sm"/>
+        <span><strong>@{String(person.username??"unknown")}</strong><small>{String(person.displayName??"")}{person.role==="main"?" · Main character":person.role==="stranger"?" · Stranger":""}{person.worldName?" · "+String(person.worldName):""}</small></span>
+        <small className="analytics-person-kind">{person.viewerType==="character"?"Character":"Account"}</small>
+      </div>):<p className="muted small">No profile visitors recorded yet.</p>}
       <h3>Post performance</h3>
       {data.posts.length?data.posts.slice(0,12).map(item=><div className="insight-list-row" key={String(item.id)}>
         <span>{String(item.content??"").slice(0,88)||"Image post"}</span>
