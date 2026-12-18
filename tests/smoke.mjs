@@ -289,6 +289,38 @@ try {
   if (friendRegistration.status !== 201) throw new Error("Second account registration failed.");
   const friendCookie = (friendRegistration.headers.getSetCookie?.()[0] ?? friendRegistration.headers.get("set-cookie") ?? "").split(";")[0];
   if (!friendCookie) throw new Error("Second account did not receive a session.");
+  const friendRegistrationData = await friendRegistration.json();
+  const friendId = friendRegistrationData.user?.id;
+  if (!friendId) throw new Error("Second account did not return its account ID.");
+
+  await call("/api/users/" + friendId + "/follow", { method: "POST", body: {} });
+  const followerList = await call("/api/users/" + friendId + "/followers");
+  if (!followerList.users?.some(item => item.id === me.user.id)) {
+    throw new Error("Follower list did not include the newly-following account.");
+  }
+  const followingList = await call("/api/users/" + me.user.id + "/following");
+  if (!followingList.users?.some(item => item.id === friendId)) {
+    throw new Error("Following list did not include the followed account.");
+  }
+
+  const accountConversation = await call("/api/conversations", {
+    method: "POST", body: { recipientUserId: friendId, title: "CI Account Share" }
+  });
+  const sharedAccount = await call("/api/conversations/" + accountConversation.id + "/share-content", {
+    method: "POST", body: { contentType: "profile", contentId: friendId, note: "Here is an account." }
+  });
+  const accountMessages = await call("/api/conversations/" + accountConversation.id + "/messages");
+  if (!accountMessages.messages?.some(item => item.id === sharedAccount.messageId && item.sharedType === "profile" && item.sharedId === friendId)) {
+    throw new Error("An account profile was not attached to the direct message.");
+  }
+
+  const characterShare = await call("/api/conversations/" + characterConversation.id + "/share-content", {
+    method: "POST", body: { contentType: "character", contentId: c2.id, note: "Meet this character." }
+  });
+  const characterMessages = await call("/api/conversations/" + characterConversation.id + "/messages");
+  if (!characterMessages.messages?.some(item => item.id === characterShare.messageId && item.sharedType === "character" && item.sharedId === c2.id)) {
+    throw new Error("A character account was not attached to the direct message.");
+  }
   const invite = await call("/api/worlds/" + world.worldId + "/invites", {
     method: "POST", body: { username: "ci_friend_" + String(process.pid) }
   });
@@ -299,6 +331,11 @@ try {
     method: "POST", headers: { Cookie: friendCookie, "Content-Type": "application/json" }, body: JSON.stringify({ accept: true })
   });
   if (!accepted.ok) throw new Error("World invitation could not be accepted.");
+  const friendNotificationsResponse = await fetch(baseUrl + "/api/notifications", { headers: { Cookie: friendCookie }});
+  const friendNotifications = await friendNotificationsResponse.json();
+  if (!friendNotifications.notifications?.some(item => item.kind === "shared_content")) {
+    throw new Error("Sharing an account did not create a recipient notification.");
+  }
   const friendEntry = await fetch(baseUrl + "/api/world-session/enter", {
     method:"POST",headers:{Cookie:friendCookie,"Content-Type":"application/json"},body:JSON.stringify({worldId:world.worldId})
   });
