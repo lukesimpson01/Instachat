@@ -4,6 +4,7 @@ import { generateWithAI, ProviderError } from "./ai.js";
 import { storeMemory } from "./memory.js";
 import { adjustRelationship } from "./relationships.js";
 import { awardExperience } from "./progression.js";
+import { enqueueJob } from "./queue.js";
 
 const DecisionSchema=z.object({
   action:z.enum(["ignore","view","like","comment","share","dm"]),
