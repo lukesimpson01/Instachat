@@ -96,7 +96,7 @@ router.get("/feed", (req, res) => {
       CASE WHEN p.actor_type='character' THEN ch.username ELSE u.username END AS username,
       CASE WHEN p.actor_type='character' THEN ch.name ELSE u.display_name END AS displayName,
       CASE WHEN p.actor_type='character' THEN ch.avatar_url ELSE u.avatar_url END AS avatarUrl,
-      p.actor_type AS actorType,p.actor_id AS actorId,
+      p.actor_type AS actorType,p.actor_id AS actorId,p.hacked AS hacked,
       (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id)+(SELECT COUNT(*) FROM character_likes cl WHERE cl.post_id=p.id) AS likeCount,
       (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS commentCount,
       EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id=p.id AND l.user_id=?) AS liked,
@@ -456,9 +456,20 @@ router.post("/conversations/:id/messages", (req, res) => {
 });
 
 router.get("/notifications", (req, res) => {
-  const notifications = db.prepare("SELECT id,kind,message,entity_id AS entityId,read_at AS readAt,created_at AS createdAt FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 80")
-    .all(authenticatedId(req));
-  res.json({ notifications });
+  const userId=authenticatedId(req);
+  const notifications=db.prepare(`
+    SELECT n.id,n.kind,n.message,n.entity_id AS entityId,n.world_id AS worldId,n.read_at AS readAt,n.created_at AS createdAt,
+      n.actor_type AS actorType,n.actor_id AS actorId,
+      CASE WHEN n.actor_type='user' THEN u.username ELSE ch.username END AS username,
+      CASE WHEN n.actor_type='user' THEN u.display_name ELSE ch.name END AS displayName,
+      CASE WHEN n.actor_type='user' THEN u.avatar_url ELSE ch.avatar_url END AS avatarUrl,
+      (SELECT m.conversation_id FROM messages m WHERE m.id=n.entity_id LIMIT 1) AS conversationId
+    FROM notifications n
+    LEFT JOIN users u ON n.actor_type='user' AND u.id=n.actor_id
+    LEFT JOIN characters ch ON n.actor_type='character' AND ch.id=n.actor_id
+    WHERE n.user_id=? ORDER BY n.created_at DESC LIMIT 80
+  `).all(userId);
+  res.json({notifications});
 });
 
 router.patch("/profile", (req, res) => {
@@ -477,7 +488,7 @@ router.patch("/profile", (req, res) => {
 
 router.get("/users/:id", (req, res) => {
   const userId = authenticatedId(req);
-  const account = db.prepare("SELECT id,username,display_name AS displayName,bio,avatar_url AS avatarUrl,created_at AS createdAt FROM users WHERE id=?")
+  const account = db.prepare("SELECT id,username,display_name AS displayName,bio,avatar_url AS avatarUrl,created_at AS createdAt,(SELECT COUNT(*) FROM follows WHERE following_id=users.id) AS followerCount,(SELECT COUNT(*) FROM follows WHERE follower_id=users.id) AS followingCount FROM users WHERE id=?")
     .get(req.params.id) as {id:string;username:string;displayName:string;bio:string;avatarUrl:string|null;createdAt:string}|undefined;
   if (!account) return res.status(404).json({error:"Account not found."});
   const following = Boolean(db.prepare("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?").get(userId,account.id));
@@ -494,6 +505,25 @@ router.get("/users/:id", (req, res) => {
   `).all(userId,userId,account.id,userId) as Array<PostRecord & {ownerId:string;worldId:string|null;visibility:string}>;
   const posts = rawPosts.filter(item=>canReadPost(userId,item));
   res.json({user:{...account,following,postCount:posts.length},posts});
+});
+
+router.get("/users/:id/followers",(req,res)=>{
+  const userId=authenticatedId(req);
+  if(!db.prepare("SELECT 1 FROM users WHERE id=?").get(req.params.id))return res.status(404).json({error:"Account not found."});
+  const users=db.prepare(`SELECT u.id,u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl,
+    EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id=? AND f2.following_id=u.id) AS following
+    FROM follows f JOIN users u ON u.id=f.follower_id WHERE f.following_id=? ORDER BY f.created_at DESC LIMIT 250`)
+    .all(userId,req.params.id);
+  res.json({users});
+});
+router.get("/users/:id/following",(req,res)=>{
+  const userId=authenticatedId(req);
+  if(!db.prepare("SELECT 1 FROM users WHERE id=?").get(req.params.id))return res.status(404).json({error:"Account not found."});
+  const users=db.prepare(`SELECT u.id,u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl,
+    EXISTS(SELECT 1 FROM follows f2 WHERE f2.follower_id=? AND f2.following_id=u.id) AS following
+    FROM follows f JOIN users u ON u.id=f.following_id WHERE f.follower_id=? ORDER BY f.created_at DESC LIMIT 250`)
+    .all(userId,req.params.id);
+  res.json({users});
 });
 
 router.post("/users/:id/follow", (req, res) => {
