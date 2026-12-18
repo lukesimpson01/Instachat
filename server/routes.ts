@@ -645,7 +645,14 @@ router.get("/search", (req, res) => {
   if (query.length < 2) return res.json({ users: [], characters: [], worlds: [], posts: [] });
   const needle = "%" + query.replace(/[%_]/g, "") + "%";
   const users = db.prepare("SELECT u.id,u.username,u.display_name AS displayName,u.avatar_url AS avatarUrl,EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=u.id) AS following FROM users u WHERE (u.username LIKE ? OR u.display_name LIKE ?) AND u.id<>? LIMIT 12").all(userId, needle, needle, userId);
-  const characters = db.prepare("SELECT id,name,username,bio,avatar_url AS avatarUrl FROM characters WHERE owner_id=? AND (name LIKE ? OR username LIKE ?) LIMIT 12").all(userId, needle, needle);
+  const activeWorld=db.prepare("SELECT world_id AS worldId FROM user_world_sessions WHERE user_id=?").get(userId) as {worldId:string|null}|undefined;
+  const characters = db.prepare(`SELECT DISTINCT c.id,c.name,c.username,c.bio,c.avatar_url AS avatarUrl,
+    COALESCE(wc.role,'library') AS role
+    FROM characters c LEFT JOIN world_characters wc ON wc.character_id=c.id
+    WHERE (c.owner_id=? OR (? IS NOT NULL AND wc.world_id=? AND EXISTS(SELECT 1 FROM world_members wm WHERE wm.world_id=wc.world_id AND wm.user_id=? AND wm.status='active')))
+      AND (c.name LIKE ? OR c.username LIKE ?)
+    ORDER BY CASE wc.role WHEN 'main' THEN 0 WHEN 'guide' THEN 1 WHEN 'stranger' THEN 2 ELSE 3 END,c.name LIMIT 20`)
+    .all(userId,activeWorld?.worldId??null,activeWorld?.worldId??null,userId,needle,needle);
   const worlds = db.prepare("SELECT id,name,description FROM worlds WHERE owner_id=? AND (name LIKE ? OR description LIKE ?) LIMIT 12").all(userId, needle, needle);
   const rawPosts = db.prepare(`
     SELECT p.id,p.owner_id AS ownerId,p.world_id AS worldId,p.content,p.visibility,p.created_at AS createdAt,p.hacked AS hacked,
